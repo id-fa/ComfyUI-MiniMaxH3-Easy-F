@@ -298,8 +298,9 @@ flag is global. Stopping releases the encoder.
   room. **Unload the model after use** (shown once a file is selected) and the
   toolbar's **⏏** free it explicitly.
 - **Read connected media** works from the editor too. The references are read
-  from their files, exactly as for the HTTP and GGUF formats, shrunk to 1024 px
-  on the long side, and then described one asset at a time as below. A video is
+  from their files, exactly as for the HTTP and GGUF formats, shrunk to 1 MP
+  (see "Reference images are shrunk to 1 MP for the optimizer"), and then
+  described one asset at a time as below. A video is
   the stills it was sampled into, described as one clip with their timestamps.
   Audio has no file-based path to a text encoder and is skipped, not guessed at.
 
@@ -733,6 +734,87 @@ applying to every configured format.
 ### Scope
 
 `nodes.py` and `web/minimax_h3_easy_f_ui.js`. **Restart ComfyUI and hard refresh.**
+
+---
+
+## Force optimize on run, and the settings button
+
+Two changes to the rows under **Advanced options**.
+
+### Force optimize on run
+
+Normally a tab whose **Optimized** field already holds text is generated as it
+is: the run-time optimizers only fire while that field is empty (`clip`), or
+while the marker says the prompt is not their own output (`optimize_on_run`).
+
+The new **Force optimize on run** toggle (`prompt_optimizer_force`, saved with
+the node, off by default) makes every queue optimize again:
+
+- the **Source** field is sent, not the Optimized one, so each run rewrites the
+  original prompt instead of its own previous output (if Source is empty the
+  Optimized text is sent);
+- the result replaces the Optimized field of the open tab, as a run-time
+  optimization always did;
+- the node re-executes on every queue while the toggle is on, including with an
+  otherwise unchanged graph — that is the point of it, and the cost.
+
+It works with every configured format, and does not need the global "Optimize
+when workflow runs" setting:
+
+| `api_format` | With the toggle on |
+| --- | --- |
+| `openai`, `responses`, `gemini` | Optimized over HTTP during the run |
+| `gguf` | Optimized with llama-cpp during the run (the one case where GGUF runs outside the `✦` button); ComfyUI's Cancel stops it |
+| `clip` | Optimized by the wired `optimizer_clip` or the `clip_model` file, as before, but regardless of the Optimized field |
+
+If the settings are incomplete the prompt is generated as typed and the console
+says why. A prompt that arrives through a connected `prompt` input is not
+rewritten by the HTTP and GGUF formats, as before.
+
+### Optimizer settings is a button
+
+Upstream opens the settings dialog with a boolean switch that flips back to
+`false` by itself. The frontend now replaces that row with a button of the same
+name. The `prompt_optimizer_settings` input still exists on the server and is
+still always sent as `false`, so saved workflows and API prompts are unaffected.
+
+This supersedes upstream's "set **Optimizer settings** to `true`" instruction
+and its "Optimizer settings popup switch" entry: click the button instead.
+
+### Scope
+
+`nodes.py` and `web/minimax_h3_easy_f_ui.js`. **Restart ComfyUI and hard refresh.**
+
+---
+
+## Reference images are shrunk to 1 MP for the optimizer
+
+The node's **Reference size** only sizes what H3 conditions on. The prompt
+optimizer never read it, and saw each reference image at whatever size it came
+in: the HTTP and GGUF formats were sent the file as it was, and a text encoder
+running inside the workflow got the full-resolution tensor.
+
+Every optimization path now shrinks a reference image to at most 1 megapixel
+(1024 × 1024 in area) before the model sees it — one uniform scale factor, no
+cropping, never enlarged:
+
+| Path | What changes |
+| --- | --- |
+| `openai`, `responses`, `gemini`, `gguf` (the `✦` button, run-time, forced) | A file above 1 MP is resized and sent as JPEG; a file that already fits is still sent byte for byte |
+| `clip` from the editor (`clip_model`) | Same files, so the same rule; the earlier 1024 px long-side cap is gone, which lets a wide image keep its full megapixel |
+| `clip` while the workflow runs | The image tensor is resized before the describe pass |
+
+This is independent of **Reference size** on purpose: 1.5K or 2K is for H3's
+VAE, and is more than a vision model needs to describe a picture. Generation
+is unaffected — H3 still gets the image at the size that setting asks for.
+
+A resized file is also exempt from the 32 MB embed limit, since it is no longer
+that file. Reference *videos* are unchanged: their sampled stills were already
+capped at 768 px on the long side.
+
+### Scope
+
+`nodes.py` only. **Restart ComfyUI.**
 
 ---
 

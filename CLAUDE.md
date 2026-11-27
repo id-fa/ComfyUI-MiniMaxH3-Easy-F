@@ -250,7 +250,11 @@ must keep sorting before GGUF (`_sort_model_names`) so existing workflows keep r
   `PROMPT_OPTIMIZER_LONG_CALL` (`timeoutMs: null`) and the server's limit is the only one; a new
   long-running route call must do the same, or it dies at a minute whatever `http_timeout` says.
   The `prompt_optimizer_settings` boolean is a
-  momentary trigger that the frontend resets to `false` and `graphToPrompt` always forces to `false`.
+  momentary trigger that `graphToPrompt` always forces to `false`. The frontend does not show it as a
+  switch: `installPromptOptimizerSettingsButton` replaces the widget with a button of the same name,
+  in the same position, serializing `false`, so `widgets_values` keeps its positions. That button is a
+  fixed-height DOM widget (`.h3-settings-button`), because litegraph's canvas button is drawn like any
+  other row and cannot take a colour, an icon or a hover state; the canvas button is only the fallback.
 - There are **three** places a prompt can be optimized, and each one checks the configured `api_format`
   itself so only one of them ever fires:
   - the editor route, for the HTTP formats, `gguf`, and `clip` once a `clip_model` file is selected
@@ -261,6 +265,16 @@ must keep sorting before GGUF (`_sort_model_names`) so existing workflows keep r
     `OPTIMIZER_HTTP_FORMATS`**. It calls `_optimizer_http_json` directly, so handing it `clip` or
     `gguf` would POST the request to whatever URL was last left in the shared settings. The
     `optimizeOnRunLabel` switch is hidden in the settings modal for the local formats to match.
+  **The node's `prompt_optimizer_force` toggle ("Force optimize on run") overrides the "only while the
+  Optimized field is empty" half of all of this.** `graphToPrompt` then sends the *Source* doc as
+  `prompt` (so a run never optimizes its own previous output) and forces `prompt_needs_optimization`;
+  `_optimize_prompt_on_run(force=True)` runs without the `optimize_on_run` setting, ignores the marker,
+  and is the one place `gguf` runs outside the editor route (`_optimize_prompt_on_run_gguf`, a
+  synchronous copy of the route's describe/fallback/hold shape with
+  `comfy.model_management.processing_interrupted` as `should_stop`). `clip` still goes through
+  `_clip_prompt_transform`. The input is **optional and the last widget** on purpose: API prompts saved
+  before it existed must still validate, and `repairConfiguredWidgetValues` restores widgets by
+  position.
   `_optimize_prompt_on_run` skips its own work when the marker transported in
   `prompt_optimizer_marker` still matches the prompt and the context hash, which is why the node's
   `IS_CHANGED` may return `NaN` without re-optimizing on every queue.
@@ -387,6 +401,15 @@ must keep sorting before GGUF (`_sort_model_names`) so existing workflows keep r
   step that failed. Zero transcoded parts means the same bytes would be resent, so it raises instead.
   Do not pre-convert every image to JPEG to avoid the retry: cloud endpoints take WebP/PNG fine and a
   lossy re-encode of every reference is not free.
+- **Every reference image an optimizer sees is shrunk to `OPTIMIZER_IMAGE_MAX_PIXELS` (1 MP, by area,
+  never enlarged), on every path**, sized by the one `_optimizer_image_fit`: files in
+  `_optimizer_media_items` via `_optimizer_resized_image_bytes` (HTTP, `gguf`, editor `clip`), tensors
+  in `_optimizer_clip_media` via `_optimizer_fit_image_tensor` (execution `clip`). It is deliberately
+  **not** the node's `ref_image_size`, which sizes what H3 conditions on; the optimizer never reads
+  that setting. A file that already fits is still sent byte for byte — only an image that is being
+  downscaled anyway is re-encoded (JPEG, EXIF orientation applied, alpha flattened onto white), which
+  is what keeps this consistent with the "do not pre-convert to JPEG" rule below. A new path that hands
+  an image to an optimizer must go through one of those two helpers.
 - A chat-completions message has no video part, so `_optimizer_media_items` gives a reference video
   `_optimizer_video_still_parts` instead: PyAV *seeks* one candidate per second, then decodes forward
   to the target — a seek only reaches the keyframe before it, and a candidate set that collapses onto
@@ -489,7 +512,7 @@ must keep sorting before GGUF (`_sort_model_names`) so existing workflows keep r
     trio. Release goes through `unload_model_and_clones`; dropping the reference alone leaves the
     weights on the GPU. `⏏` and `clip_unload_after` only ever touch this cache, never a wired encoder.
   - The editor path does not fork the media pipeline: it takes the same OpenAI-shaped `parts` as `gguf`
-    and `_optimizer_clip_part_tensors` decodes them back (capped at `OPTIMIZER_CLIP_IMAGE_MAX_SIDE`),
+    and `_optimizer_clip_part_tensors` decodes them back (already within `OPTIMIZER_IMAGE_MAX_PIXELS`),
     then `_optimizer_clip_part_descriptions` does the per-asset passes. Execution keeps
     `_optimizer_clip_descriptions`, which has the real tensors. Both end in the same
     `_optimizer_clip_generate`, so LLM-Widget's hand-built ChatML was deliberately *not* ported — one
@@ -513,8 +536,9 @@ must keep sorting before GGUF (`_sort_model_names`) so existing workflows keep r
 - All user-visible node/UI text is bilingual EN/ZH via the JS tables; Python error messages are English.
 - `IS_CHANGED` returns `NaN` on `MiniMaxH3EasyModelAdapter` and `MiniMaxH3PromptOptimizer`; the loader
   returns its filename tuple so model choices cache correctly. `MiniMaxH3Easy` returns a **constant**
-  `False` unless `optimize_on_run` is set, in which case it returns `NaN` — upstream reintroduced it for
-  exactly that reason, and only that reason. The default path is therefore still "no `IS_CHANGED`": an
+  `False` unless `optimize_on_run` or the node's `prompt_optimizer_force` is set, in which case it
+  returns `NaN` — upstream reintroduced it for exactly that reason (a fresh optimization per queue),
+  and only that reason. The default path is therefore still "no `IS_CHANGED`": an
   unchanged graph reuses its conditioning instead of re-encoding every reference. Everything the node
   reads is a real input — the prompt widget is kept in sync by `syncPromptWidgetFromDocs` — so edits
   still invalidate the cache. Do not widen the `NaN` branch to make a UI change take effect; make that

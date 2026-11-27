@@ -192,10 +192,13 @@ OPTIMIZER_GGUF_GPU_LAYERS = -1
 # safetensors format, loaded through `comfy.sd.load_clip`.
 OPTIMIZER_CLIP_DIR = "text_encoders"
 OPTIMIZER_CLIP_EXTENSIONS = (".safetensors", ".sft")
-# comfy's Qwen image preprocessor keeps up to 12.8 MP, which is several thousand
-# vision tokens for one photo. A reference read from a file is shrunk to this
-# side before it is handed over.
-OPTIMIZER_CLIP_IMAGE_MAX_SIDE = 1024
+# Every reference image an optimizer sees is first shrunk to this area (never
+# enlarged), whatever the backend and whichever path it runs from. It is not the
+# node's Reference size: that one sizes what H3 conditions on, this one only
+# bounds what a vision model has to read - comfy's Qwen preprocessor alone keeps
+# up to 12.8 MP, several thousand vision tokens for one photo, and an HTTP
+# server is sent the bytes whatever their size.
+OPTIMIZER_IMAGE_MAX_PIXELS = 1024 * 1024
 # Caps for the media handed to a local text encoder. Every still costs the
 # encoder a block of soft tokens, so reference sets are trimmed rather than
 # sent whole.
@@ -1239,6 +1242,78 @@ _OPTIMIZER_IMAGE_REJECTED_RE = re.compile(r"must be a base ?64[ -]encoded image"
 OPTIMIZER_IMAGE_RETRY_JPEG_QUALITY = 90
 
 
+def _optimizer_image_fit(width: int, height: int) -> tuple[int, int] | None:
+    """The size an image is shrunk to for the optimizer, or None when it already fits.
+
+    One uniform factor for both axes, rounded down so the area never ends up
+    above `OPTIMIZER_IMAGE_MAX_PIXELS`.
+    """
+    width, height = int(width), int(height)
+    area = width * height
+    if area <= OPTIMIZER_IMAGE_MAX_PIXELS or width < 1 or height < 1:
+        return None
+    scale = math.sqrt(OPTIMIZER_IMAGE_MAX_PIXELS / float(area))
+    return max(1, int(width * scale)), max(1, int(height * scale))
+
+
+def _optimizer_rgb_image(image):
+    """`image` as RGB, a transparent one flattened onto white.
+
+    JPEG has no alpha, and `convert("RGB")` alone would put the subject of a
+    cut-out reference on black.
+    """
+    from PIL import Image
+
+    if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
+        flattened = Image.new("RGB", image.size, (255, 255, 255))
+        flattened.paste(image.convert("RGBA"), mask=image.convert("RGBA").split()[-1])
+        return flattened
+    return image.convert("RGB")
+
+
+def _optimizer_resized_image_bytes(path: str) -> bytes | None:
+    """The image file shrunk to `OPTIMIZER_IMAGE_MAX_PIXELS` as JPEG bytes.
+
+    None when the file already fits or cannot be read as an image, and the
+    caller then sends the file as it is: a re-encode is lossy, so it is only
+    paid for when the pixels are being thrown away anyway.
+    """
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(path) as source:
+            # Checked on the stored size, which a 90-degree EXIF turn does not
+            # change the area of, so a file that fits is never decoded at all.
+            if _optimizer_image_fit(source.width, source.height) is None:
+                return None
+            # Re-saving drops the EXIF block, so the orientation it carried has
+            # to be applied to the pixels or a portrait photo arrives sideways.
+            image = _optimizer_rgb_image(ImageOps.exif_transpose(source))
+        original = image.size
+        image = image.resize(_optimizer_image_fit(*original) or original, Image.LANCZOS)
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=OPTIMIZER_IMAGE_RETRY_JPEG_QUALITY)
+    except Exception as exc:
+        logging.warning(
+            "MiniMax H3 Easy: could not resize %s for the prompt optimizer (%s); sending it as it is.",
+            os.path.basename(path), exc,
+        )
+        return None
+    _optimizer_log(
+        "resized %s from %dx%d to %dx%d for the optimizer",
+        os.path.basename(path), original[0], original[1], image.width, image.height,
+    )
+    return buffer.getvalue()
+
+
+def _optimizer_fit_image_tensor(image):
+    """A `[B, H, W, C]` image tensor shrunk to `OPTIMIZER_IMAGE_MAX_PIXELS`."""
+    size = _optimizer_image_fit(int(image.shape[2]), int(image.shape[1]))
+    if size is None:
+        return image
+    return h3._resize(image, size[0], size[1], "disabled")
+
+
 def _optimizer_jpeg_data_url(url: str) -> str | None:
     """`url` re-encoded as a JPEG data URL, or None when it already is one or cannot be read."""
     text = str(url or "")
@@ -1254,14 +1329,7 @@ def _optimizer_jpeg_data_url(url: str) -> str | None:
 
         image = Image.open(io.BytesIO(base64.b64decode(encoded)))
         image.load()
-        if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
-            # JPEG has no alpha; a transparent reference is flattened onto
-            # white rather than onto the black `convert("RGB")` would give it.
-            flattened = Image.new("RGB", image.size, (255, 255, 255))
-            flattened.paste(image.convert("RGBA"), mask=image.convert("RGBA").split()[-1])
-            image = flattened
-        else:
-            image = image.convert("RGB")
+        image = _optimizer_rgb_image(image)
         buffer = io.BytesIO()
         image.save(buffer, format="JPEG", quality=OPTIMIZER_IMAGE_RETRY_JPEG_QUALITY)
     except Exception as exc:
@@ -1672,9 +1740,14 @@ def _optimizer_media_items(
         tag = str(resource.get("tag") or "").strip() or f"{media_type} {ordinals[media_type]}"
         parts: list[dict[str, Any]] = []
         try:
+            # An image above OPTIMIZER_IMAGE_MAX_PIXELS is shrunk before it is
+            # embedded, which also takes it out of the file-size cap below.
+            resized = _optimizer_resized_image_bytes(path) if media_type == "image" else None
+            if resized is not None:
+                parts = [_optimizer_inline_part("image/jpeg", base64.b64encode(resized).decode("ascii"), api_format)]
             # Only whole-file embedding is size-capped. The item survives either
             # way, so an oversized video can still be sampled into stills.
-            if os.path.getsize(path) <= OPTIMIZER_MEDIA_MAX_BYTES:
+            elif os.path.getsize(path) <= OPTIMIZER_MEDIA_MAX_BYTES:
                 mime = mimetypes.guess_type(path)[0] or {"image": "image/jpeg", "video": "video/mp4", "audio": "audio/wav"}[media_type]
                 if api_format == OPTIMIZER_FORMAT_GEMINI or media_type == "image":
                     with open(path, "rb") as handle:
@@ -2070,7 +2143,7 @@ def _optimizer_clip_media(
     unlike an HTTP request, this runs in the same VRAM as the H3 model.
     """
     stills = [
-        item.value[:1]
+        _optimizer_fit_image_tensor(item.value[:1])
         for item in items
         if item.media_type == "image" and isinstance(item.value, torch.Tensor) and item.value.ndim == 4
     ]
@@ -2434,10 +2507,10 @@ def _optimizer_clip_part_tensors(parts: Sequence[Mapping[str, Any]]) -> list[Any
         except Exception as exc:
             logging.warning("MiniMax H3 Easy: could not decode a connected image for the text encoder (%s).", exc)
             continue
-        longest = max(image.width, image.height)
-        if longest > OPTIMIZER_CLIP_IMAGE_MAX_SIDE:
-            scale = OPTIMIZER_CLIP_IMAGE_MAX_SIDE / float(longest)
-            image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))))
+        # Normally a no-op: `_optimizer_media_items` already shrank the file.
+        size = _optimizer_image_fit(image.width, image.height)
+        if size is not None:
+            image = image.resize(size)
         tensors.append(torch.from_numpy(numpy.asarray(image).astype(numpy.float32) / 255.0).unsqueeze(0))
     return tensors
 
@@ -3576,6 +3649,55 @@ class _RuntimePromptOptimization:
     marker: Mapping[str, Any] | None = None
 
 
+def _flag_on(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
+
+
+def _optimize_prompt_on_run_gguf(
+    settings: Mapping[str, Any],
+    scene_guide: str,
+    mode: str,
+    seconds: float,
+    counts: Mapping[str, int],
+    prompt: str,
+    resources: list[Mapping[str, Any]],
+) -> str:
+    """The editor route's GGUF branch, run synchronously from the executor.
+
+    Same shape as `_prompt_optimize`: optional per-asset describe pass, the
+    fallback to attached media when that pass produced nothing, one hold across
+    both passes. ComfyUI's interrupt flag stands in for the editor's request id.
+    """
+    should_stop = comfy.model_management.processing_interrupted
+    media_items = (
+        _optimizer_media_items(resources, OPTIMIZER_FORMAT_OPENAI, str(settings.get("video_sample") or ""))
+        if bool(settings.get("read_media")) else []
+    )
+    _optimizer_gguf_hold(1)
+    try:
+        describe = bool(settings.get("gguf_describe_media")) and bool(media_items)
+        described, described_count = "", 0
+        if describe:
+            described, described_count = _optimizer_gguf_describe(settings, media_items, should_stop)
+            if not described_count and any(item["parts"] for item in media_items):
+                logging.warning(
+                    "MiniMax H3 Easy: the describe pass produced no descriptions; "
+                    "attaching the media to the prompt request instead."
+                )
+                describe = False
+        attached = [] if describe else [item for item in media_items if item["parts"]]
+        media_parts = [part for item in attached for part in item["parts"]]
+        system = _optimizer_system_prompt(
+            scene_guide, mode, seconds, counts, len(attached), described_count,
+            _optimizer_media_manifest(attached),
+        )
+        return _optimizer_gguf_json(settings, system, prompt, media_parts, should_stop, described, describe)
+    finally:
+        _optimizer_gguf_hold(-1)
+
+
 def _optimize_prompt_on_run(
     prompt: str,
     mode: str,
@@ -3585,23 +3707,40 @@ def _optimize_prompt_on_run(
     resource_payload: Any,
     marker_payload: Any,
     prompt_connected: bool,
+    force: bool = False,
 ) -> _RuntimePromptOptimization:
     source_prompt = str(prompt or "")
     settings = _read_prompt_optimizer_config()
-    if not bool(settings.get("optimize_on_run")) or not source_prompt.strip() or bool(prompt_connected):
+    # `force` is the node's own "force optimize on run" toggle: it arms this path
+    # without the global `optimize_on_run` setting and ignores the marker below.
+    if not (force or bool(settings.get("optimize_on_run"))) or not source_prompt.strip() or bool(prompt_connected):
         return _RuntimePromptOptimization(source_prompt)
 
     api_url = str(settings.get("api_url") or "").strip()
     api_key = str(settings.get("api_key") or "").strip()
     model = str(settings.get("model") or "").strip()
     api_format = str(settings.get("api_format") or OPTIMIZER_FORMAT_OPENAI).lower()
-    # This path is HTTP-only. The fork's local formats optimize elsewhere - `clip`
-    # from inside `generate` via `_clip_prompt_transform`, `gguf` from the editor
-    # route - and handing either of them to `_optimizer_http_json` would post the
-    # request to whatever URL happens to be left in the shared settings.
-    if api_format not in OPTIMIZER_HTTP_FORMATS:
+    # `gguf` normally optimizes from the editor route only; the force toggle is
+    # the one thing that runs it here, through `_optimize_prompt_on_run_gguf`.
+    local = force and api_format == OPTIMIZER_FORMAT_GGUF
+    # Otherwise this path is HTTP-only. `clip` optimizes from inside `generate`
+    # via `_clip_prompt_transform`, and handing a local format to
+    # `_optimizer_http_json` would post the request to whatever URL happens to be
+    # left in the shared settings.
+    if not local and api_format not in OPTIMIZER_HTTP_FORMATS:
         return _RuntimePromptOptimization(source_prompt)
-    if not _prompt_optimizer_settings_complete(api_url, api_key, model, api_format):
+    if local and not str(settings.get("gguf_model") or "").strip():
+        logging.warning(
+            "MiniMax H3 Easy: force optimize on run is on, but no GGUF model is selected in the "
+            "prompt optimization settings. Using the prompt as typed."
+        )
+        return _RuntimePromptOptimization(source_prompt)
+    if not local and not _prompt_optimizer_settings_complete(api_url, api_key, model, api_format):
+        if force:
+            logging.warning(
+                "MiniMax H3 Easy: force optimize on run is on, but the prompt optimization settings "
+                "are incomplete. Using the prompt as typed."
+            )
         return _RuntimePromptOptimization(source_prompt)
 
     counts = {"image": 0, "video": 0, "audio": 0}
@@ -3623,34 +3762,48 @@ def _optimize_prompt_on_run(
         request_prompt = _runtime_optimizer_prompt(source_prompt, resources, items)
         marker = _runtime_optimizer_marker(marker_payload)
         if (
-            int(marker.get("version") or 0) == PROMPT_OPTIMIZER_MARKER_VERSION
+            not force
+            and int(marker.get("version") or 0) == PROMPT_OPTIMIZER_MARKER_VERSION
             and str(marker.get("prompt_sha256") or "") == _optimizer_sha256(request_prompt)
             and str(marker.get("context_sha256") or "") == context_hash
         ):
             return _RuntimePromptOptimization(source_prompt)
 
-        media_parts = (
-            _optimizer_media_parts(resources, api_format, str(settings.get("video_sample") or ""))
-            if bool(settings.get("read_media")) else []
-        )
-        system = _optimizer_system_prompt(
-            str(scene_guide or "none"),
-            str(mode or MODE_IMAGE),
-            float(seconds),
-            counts,
-            len(media_parts),
-        )
-        optimized = _optimizer_http_json(
-            api_url,
-            api_key,
-            model,
-            api_format,
-            system,
-            request_prompt,
-            media_parts,
-            timeout_seconds=_optimizer_http_timeout(settings),
-            unload_after=bool(settings.get("remote_unload_after", False)),
-        )
+        if force:
+            _optimizer_log("force optimize on run: optimizing the prompt with the %s format", api_format)
+        if local:
+            optimized = _optimize_prompt_on_run_gguf(
+                settings,
+                str(scene_guide or "none"),
+                str(mode or MODE_IMAGE),
+                float(seconds),
+                counts,
+                request_prompt,
+                resources,
+            )
+        else:
+            media_parts = (
+                _optimizer_media_parts(resources, api_format, str(settings.get("video_sample") or ""))
+                if bool(settings.get("read_media")) else []
+            )
+            system = _optimizer_system_prompt(
+                str(scene_guide or "none"),
+                str(mode or MODE_IMAGE),
+                float(seconds),
+                counts,
+                len(media_parts),
+            )
+            optimized = _optimizer_http_json(
+                api_url,
+                api_key,
+                model,
+                api_format,
+                system,
+                request_prompt,
+                media_parts,
+                timeout_seconds=_optimizer_http_timeout(settings),
+                unload_after=bool(settings.get("remote_unload_after", False)),
+            )
         cleaned = re.sub(r"^```(?:text)?\s*", "", str(optimized or ""), flags=re.I)
         cleaned = re.sub(r"\s*```$", "", cleaned).strip()
         if not cleaned:
@@ -3663,6 +3816,13 @@ def _optimize_prompt_on_run(
                 "context_sha256": context_hash,
             },
         )
+    except _OptimizerCancelled:
+        # ComfyUI's interrupt stopped the GGUF run. This thread is the worker, so
+        # the model can be freed here, as a cancelled editor run frees it; then
+        # the interrupt is re-raised so the workflow stops instead of generating.
+        _optimizer_gguf_release()
+        comfy.model_management.throw_exception_if_processing_interrupted()
+        return _RuntimePromptOptimization(source_prompt)
     except Exception as exc:
         print(f"[MiniMax H3 Easy] Prompt optimization skipped; using the original prompt: {exc}")
         return _RuntimePromptOptimization(source_prompt)
@@ -4690,6 +4850,11 @@ class MiniMaxH3Easy:
             # LoRA trigger words, comma or newline separated. Socket-only: the
             # text belongs to whatever loads the LoRA, not to the prompt tabs.
             "trigger_words": ("STRING", {"forceInput": True}),
+            # Optimize on every run, even when the Optimized field already holds
+            # a prompt. Optional rather than required so API prompts saved before
+            # it existed still validate; it is the last widget for the same
+            # reason (`repairConfiguredWidgetValues` restores them by position).
+            "prompt_optimizer_force": ("BOOLEAN", {"default": False}),
             # Transport-only: the editor reports whether its Optimized tab is
             # still empty. Defaults to True so an API/headless run with the
             # text encoder format configured still optimizes.
@@ -4759,6 +4924,10 @@ class MiniMaxH3Easy:
 
     @classmethod
     def IS_CHANGED(cls, **kwargs):
+        # The force toggle asks for a fresh optimization on every queue, which an
+        # unchanged graph would otherwise answer from the cache.
+        if _flag_on(kwargs.get("prompt_optimizer_force")):
+            return float("nan")
         if bool(_read_prompt_optimizer_config().get("optimize_on_run")):
             return float("nan")
         return False
@@ -4818,9 +4987,7 @@ class MiniMaxH3Easy:
             )
             return None, None
         pending = kwargs.get("prompt_needs_optimization", True)
-        if isinstance(pending, str):
-            pending = pending.strip().lower() in {"1", "true", "yes", "on"}
-        if not bool(pending):
+        if not _flag_on(pending) and not _flag_on(kwargs.get("prompt_optimizer_force")):
             # Says why the encoder stayed idle on a run the user expected it to
             # work: the tab already holds an optimized prompt.
             _optimizer_log("the Optimized field already holds a prompt; keeping it instead of optimizing again")
@@ -4900,6 +5067,7 @@ class MiniMaxH3Easy:
             kwargs.get("prompt_optimizer_resources"),
             kwargs.get("prompt_optimizer_marker"),
             bool(kwargs.get("prompt_optimizer_prompt_connected", False)),
+            force=_flag_on(kwargs.get("prompt_optimizer_force")),
         )
         prompt = optimization.prompt
         prompt_transform, optimized_prompt = cls._clip_prompt_transform(mode, seconds, items, kwargs)

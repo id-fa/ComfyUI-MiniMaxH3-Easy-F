@@ -261,6 +261,7 @@ const TEXT = {
     seconds: ZH_BROWSER ? "\u79d2\u6570" : "Seconds",
     advanced: ZH_BROWSER ? "\u9ad8\u7ea7\u9009\u9879" : "Advanced options",
     promptOptimizerSettings: ZH_BROWSER ? "\u6253\u5f00\u63d0\u793a\u8bcd\u4f18\u5316 API \u8bbe\u7f6e" : "Optimizer settings",
+    promptOptimizerForce: ZH_BROWSER ? "运行时强制优化" : "Force optimize on run",
     promptOptimizerSceneGuide: ZH_BROWSER ? "\u63d0\u793a\u8bcd\u65b9\u6848" : "Prompt Guide",
     fps: ZH_BROWSER ? "\u5e27\u7387 (FPS)" : "Frame rate (FPS)",
     keyframeRole: ZH_BROWSER ? "\u9996\u5c3e\u5e27\u8bbe\u7f6e" : "First/last frame setup",
@@ -733,7 +734,7 @@ function localizeNodeInstance(node) {
     }
     if (!isTarget(node)) return;
     node.title = TEXT.mainTitle;
-    const labels = { mode: TEXT.mode, prompt: TEXT.prompt, resolution: TEXT.resolution, aspect_ratio: TEXT.aspectRatio, width: TEXT.width, height: TEXT.height, seconds: TEXT.seconds, advanced: TEXT.advanced, prompt_optimizer_settings: TEXT.promptOptimizerSettings, prompt_optimizer_scene_guide: TEXT.promptOptimizerSceneGuide, fps: TEXT.fps, keyframe_role: TEXT.keyframeRole, ref_image_size: TEXT.refImageSize, reference_mention_mode: TEXT.referenceMentionMode };
+    const labels = { mode: TEXT.mode, prompt: TEXT.prompt, resolution: TEXT.resolution, aspect_ratio: TEXT.aspectRatio, width: TEXT.width, height: TEXT.height, seconds: TEXT.seconds, advanced: TEXT.advanced, prompt_optimizer_settings: TEXT.promptOptimizerSettings, prompt_optimizer_scene_guide: TEXT.promptOptimizerSceneGuide, prompt_optimizer_force: TEXT.promptOptimizerForce, fps: TEXT.fps, keyframe_role: TEXT.keyframeRole, ref_image_size: TEXT.refImageSize, reference_mention_mode: TEXT.referenceMentionMode };
     for (const widget of node.widgets || []) {
         if (labels[widget.name]) widget.label = labels[widget.name];
         localizeComboWidget(widget);
@@ -1856,12 +1857,12 @@ function promptInputIsConnected(node) {
     return promptInputSlot(node)?.link != null;
 }
 
-function buildRuntimePrompt(node, runtimeLinks) {
+function buildRuntimePrompt(node, runtimeLinks, doc = effectivePromptDoc(node)) {
     const promptWidget = getWidget(node, "prompt");
     const fallback = String(promptWidget?.value || "");
     // Generation always uses the optimized tab when it holds text, and falls
-    // back to the source tab while the optimizer has not been run.
-    const doc = effectivePromptDoc(node);
+    // back to the source tab while the optimizer has not been run. The force
+    // toggle passes the source doc instead, so the run optimizes it afresh.
     if (!Array.isArray(doc?.parts)) return fallback;
     return doc.parts.map((part) => {
         if (part?.type === "dialogue") return `<d>${String(part.text || "")}</d>`;
@@ -1953,8 +1954,15 @@ function patchGraphToPrompt() {
             const promptLinkId = promptInput?.link;
             const existingPromptLink = promptNode.inputs.prompt;
             const hasPromptConnection = promptLinkId != null || Array.isArray(existingPromptLink);
+            // "Force optimize on run": send the Source field even though the
+            // Optimized one holds text, so the run rewrites it from the original
+            // instead of optimizing its own previous output.
+            const forceOptimize = asBoolean(getWidgetValue(node, "prompt_optimizer_force", false));
+            const forcedSource = forceOptimize ? promptDocForField(node, PROMPT_FIELD_SOURCE) : null;
             if (!hasPromptConnection) {
-                promptNode.inputs.prompt = buildRuntimePrompt(node, promptLinks);
+                promptNode.inputs.prompt = forcedSource && !promptDocIsEmpty(forcedSource)
+                    ? buildRuntimePrompt(node, promptLinks, forcedSource)
+                    : buildRuntimePrompt(node, promptLinks);
             } else if (promptLinkId != null && (!Array.isArray(existingPromptLink) || existingPromptLink.length < 2)) {
                 // ComfyUI normally preserves connected widget inputs in graphToPrompt.
                 // Reconstruct the link as a fallback for frontends that omit it after
@@ -1975,7 +1983,8 @@ function patchGraphToPrompt() {
             // Tells the execution-time (clip) optimizer whether the Optimized
             // tab is still empty, so a stored result is reused instead of
             // being regenerated on every queue.
-            promptNode.inputs.prompt_needs_optimization = effectivePromptField(node) === PROMPT_FIELD_SOURCE;
+            promptNode.inputs.prompt_needs_optimization = forceOptimize || effectivePromptField(node) === PROMPT_FIELD_SOURCE;
+            promptNode.inputs.prompt_optimizer_force = forceOptimize;
             promptNode.inputs.prompt_optimizer_scene_guide = canonicalPromptGuide(getWidgetValue(node, "prompt_optimizer_scene_guide", "none"));
             promptNode.inputs.prompt_optimizer_resources = JSON.stringify(promptOptimizerResources(node));
             promptNode.inputs.prompt_optimizer_marker = JSON.stringify(node.properties?.[PROMPT_AUTO_MARKER_PROP] || {});
@@ -3852,6 +3861,7 @@ function syncModeWidgets(node, { adjustHeight = true } = {}) {
         setConditionalWidgetVisible(node, getWidget(node, "height"), isCustomResolution(node), { adjustHeight }),
         setConditionalWidgetVisible(node, getWidget(node, "prompt_optimizer_settings"), advanced, { adjustHeight }),
         setConditionalWidgetVisible(node, getWidget(node, "prompt_optimizer_scene_guide"), advanced, { adjustHeight }),
+        setConditionalWidgetVisible(node, getWidget(node, "prompt_optimizer_force"), advanced, { adjustHeight }),
     ].some(Boolean);
     if (changed) {
         refreshVueNodeWidgets(node);
@@ -6269,7 +6279,110 @@ function setConfiguredWidgetValue(node, name, value) {
     if (widget._state) widget._state.value = value;
 }
 
+/**
+ * Swap the `prompt_optimizer_settings` toggle for a button. It only ever opened
+ * the settings dialog and reset itself, which a switch does not say.
+ *
+ * The button keeps the toggle's name, position and a serialized `false`, so
+ * `widgets_values` stays positional for `repairConfiguredWidgetValues` and the
+ * server still receives its BOOLEAN. Without `addWidget` the toggle stays.
+ *
+ * It is a DOM widget rather than litegraph's canvas button, which is drawn like
+ * every other row: only real markup gets an accent colour, an icon and a hover
+ * state in both the canvas and the Vue node renderer. The canvas button is the
+ * fallback when a DOM widget cannot be created.
+ */
+const SETTINGS_BUTTON_ROW_HEIGHT = 26;
+
+function addPromptOptimizerSettingsButtonWidget(node) {
+    const open = () => openPromptOptimizerSettings(node);
+    if (typeof node.addDOMWidget === "function") {
+        const row = document.createElement("div");
+        row.className = "h3-settings-button-row";
+        const element = document.createElement("button");
+        element.type = "button";
+        element.className = "h3-settings-button";
+        element.title = TEXT.promptOptimizerSettings;
+        const icon = document.createElement("span");
+        icon.className = "h3-settings-button-icon";
+        icon.setAttribute("aria-hidden", "true");
+        // U+FE0E keeps the gear a text glyph, so it takes the button's colour.
+        icon.textContent = "⚙︎";
+        const text = document.createElement("span");
+        text.className = "h3-settings-button-text";
+        text.textContent = TEXT.promptOptimizerSettings;
+        element.append(icon, text);
+        // Keep the press from starting a node drag on the canvas underneath.
+        element.addEventListener("pointerdown", (event) => event.stopPropagation());
+        element.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            open();
+        });
+        row.append(element);
+        try {
+            const widget = node.addDOMWidget("prompt_optimizer_settings", "h3_settings_button", row, {
+                getValue: () => false,
+                setValue: () => {},
+                margin: 0,
+                // Equal bounds: the prompt editor is the only row that may grow.
+                getMinHeight: () => SETTINGS_BUTTON_ROW_HEIGHT,
+                getMaxHeight: () => SETTINGS_BUTTON_ROW_HEIGHT,
+            });
+            if (widget) {
+                // A DOM widget is a "growable" row. The Nodes 2.0 grid gives a
+                // row `auto` instead of `min-content` whenever the widget has a
+                // `computeLayoutSize` function at all (`hasLayoutSize`), whatever
+                // it returns, and auto rows share the spare height of a taller
+                // node — which stretched this row around a 22 px button. Shadow
+                // the method so the row is content-sized there, and give the
+                // canvas layout a fixed `computeSize`, which it reads first and
+                // pads by 4 px itself. The prompt editor then takes all of the
+                // spare space again.
+                widget.computeLayoutSize = undefined;
+                widget.computeSize = (width) => [Number(width) || 0, SETTINGS_BUTTON_ROW_HEIGHT - 4];
+                widget.__h3ConditionalRowHeight = SETTINGS_BUTTON_ROW_HEIGHT;
+                return widget;
+            }
+        } catch { /* Fall through to the canvas button. */ }
+        row.remove();
+    }
+    try {
+        return node.addWidget("button", "prompt_optimizer_settings", false, open);
+    } catch {
+        return null;
+    }
+}
+
+function installPromptOptimizerSettingsButton(node) {
+    const widgets = node?.widgets;
+    if (!Array.isArray(widgets) || typeof node.addWidget !== "function") return;
+    const index = widgets.findIndex((widget) => widget?.name === "prompt_optimizer_settings");
+    const toggle = widgets[index];
+    if (!toggle || toggle.__h3SettingsButton) return;
+    const size = Array.isArray(node.size) ? [...node.size] : null;
+    const button = addPromptOptimizerSettingsButtonWidget(node);
+    if (!button || button === toggle) return;
+    button.__h3SettingsButton = true;
+    button.__h3PromptOptimizerCallbackBound = true;
+    button.label = TEXT.promptOptimizerSettings;
+    button.serialize = true;
+    try { toggle.element?.remove?.(); } catch { /* Already detached. */ }
+    const list = node.widgets;
+    const added = list.indexOf(button);
+    if (added >= 0) list.splice(added, 1);
+    const at = list.indexOf(toggle);
+    if (at >= 0) list.splice(at, 1, button);
+    else list.splice(Math.min(index, list.length), 0, button);
+    // addWidget grows the node for the extra row that was just removed again.
+    if (size) setNodeSizeExact(node, size);
+    refreshVueNodeWidgets(node);
+    node._widgetSlotsDirty = true;
+    node.setDirtyCanvas?.(true, true);
+}
+
 function bindPromptOptimizerWidgetCallbacks(node) {
+    installPromptOptimizerSettingsButton(node);
     const names = ["prompt_optimizer_settings", "prompt_optimizer_scene_guide"];
     for (const name of names) {
         const widget = getWidget(node, name);
@@ -6313,6 +6426,7 @@ function repairConfiguredWidgetValues(node, info) {
         reference_mention_mode: "index",
         prompt_optimizer_settings: false,
         prompt_optimizer_scene_guide: "none",
+        prompt_optimizer_force: false,
     };
     const names = Object.keys(defaults);
     const values = raw;
@@ -6348,6 +6462,9 @@ function repairConfiguredWidgetValues(node, info) {
             ? canonicalOption("reference_mention_mode", values[11]) : defaults.reference_mention_mode,
         prompt_optimizer_settings: false,
         prompt_optimizer_scene_guide: canonicalPromptGuide(values[13] || defaults.prompt_optimizer_scene_guide),
+        // Absent from workflows saved before the toggle existed.
+        // Strict on purpose: whatever else sits in that slot must not arm it.
+        prompt_optimizer_force: values[14] === true,
     };
     for (const name of names) setConfiguredWidgetValue(node, name, normalized[name]);
     info.widgets_values = names.map((name) => normalized[name]);
@@ -6839,6 +6956,21 @@ function install() {
       .h3-prompt-editor-tool:disabled, .h3-prompt-editor-tool.is-external { opacity: .16; cursor: not-allowed; pointer-events: none; }
       .h3-prompt-editor-tool[hidden] { display: none !important; }
       .h3-prompt-editor-unload { font-size: 11px; letter-spacing: 0; }
+      .h3-settings-button-row {
+        display: flex; align-items: center; width: 100%; height: 100%; min-height: 22px; box-sizing: border-box; padding: 0 15px;
+      }
+      .h3-settings-button {
+        display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 22px;
+        box-sizing: border-box; padding: 0 10px; border: 1px solid rgba(0,226,187,.5); border-radius: 11px; outline: none;
+        background: rgba(0,226,187,.14); color: rgba(120,240,218,.98); cursor: pointer; user-select: none;
+        font: 600 12px/1 Arial, sans-serif; white-space: nowrap; overflow: hidden;
+        transition: background-color .12s ease, border-color .12s ease, color .12s ease, transform .06s ease;
+      }
+      .h3-settings-button:hover { background: rgba(0,226,187,.32); border-color: rgba(0,226,187,.95); color: #fff; }
+      .h3-settings-button:focus-visible { border-color: rgba(0,226,187,.95); box-shadow: 0 0 0 2px rgba(0,226,187,.25); }
+      .h3-settings-button:active { background: rgba(0,226,187,.46); transform: translateY(1px); }
+      .h3-settings-button-icon { flex: 0 0 auto; font-size: 14px; line-height: 1; }
+      .h3-settings-button-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       @keyframes h3-prompt-tool-pulse { from { transform: scale(.88); } to { transform: scale(1.06); } }
       .h3-mention-chip {
         display: inline; max-width: 150px; margin: 0 1px; padding: 0; vertical-align: baseline; border: 0; border-radius: 0;
