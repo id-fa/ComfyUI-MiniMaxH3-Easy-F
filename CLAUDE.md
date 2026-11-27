@@ -296,7 +296,9 @@ must keep sorting before GGUF (`_sort_model_names`) so existing workflows keep r
   family (`_optimizer_gguf_handler_candidates`) and degrades to text-only. **`qwen3.5` and later must
   map to `Qwen35ChatHandler`, not `Qwen3VLChatHandler`**: the Qwen3-VL template has no thinking
   switch, and a Qwen3.5 model rendered through it thinks through the entire answer budget (that was
-  the `_OptimizerThinkingOverflow` at 8192 tokens). The handler is constructed with whichever switch
+  the `_OptimizerThinkingOverflow` at 8192 tokens). `bonsai` in the name counts as that family
+  too (`_OPTIMIZER_QWEN35_NAME_RE`): Prism ML's Ternary Bonsai GGUFs are ternary quantizations of
+  Qwen3.6 / Qwen3.8 whose filenames never say `qwen`. The handler is constructed with whichever switch
   its signature declares (`enable_thinking` on 0.4.x, `force_reasoning` on the older Qwen handlers),
   because a vision handler renders its own template and nothing in the request reaches it. llama-cpp
   takes the same OpenAI-shaped `image_url` parts, so `_optimizer_media_items(..., "openai")` is

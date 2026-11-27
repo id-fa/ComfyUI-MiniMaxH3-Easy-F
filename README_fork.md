@@ -434,7 +434,11 @@ switched off — there is no toggle for it:
   declares (`enable_thinking=False` on 0.4.x, `force_reasoning=False` on the
   older Qwen handlers). The handler family is chosen from the filename, and
   `qwen3.5` / `qwen3.6` / … pick the Qwen3.5 handler rather than the Qwen3-VL
-  one, whose template has no switch to turn.
+  one, whose template has no switch to turn. A name containing `bonsai`
+  (Prism ML's Ternary Bonsai: the unnumbered one is a ternary quantization of
+  Qwen3.6, Bonsai 2 / 2.5 of Qwen3.8) is treated as Qwen3.5-family too: it
+  never says `qwen`, so it used to fall through to the LLaVA handler and the
+  thought leaked whole.
 - The HTTP formats carry `chat_template_kwargs.enable_thinking=false`, which
   newer Qwen templates read instead of `/no_think`. OpenAI-compatible servers
   (llama.cpp, vLLM, SGLang, LM Studio, Ollama) read the same field; Gemini
@@ -492,7 +496,7 @@ use its non-thinking variant.
 OpenAI-compatible format does, since llama-cpp takes the same message shape:
 images as-is, reference videos as sampled frames (see *Reference videos over a
 chat API* below). This needs a multimodal GGUF **and** its mmproj projector; the
-handler is chosen from the model's filename (Qwen3.5+, Qwen3-VL, Qwen2.5-VL,
+handler is chosen from the model's filename (Qwen3.5+ and Bonsai, Qwen3-VL, Qwen2.5-VL,
 Gemma, MiniCPM, LLaVA) against whatever the installed build provides
 (`llama_cpp.llama_multimodal` on 0.4.x, `llama_cpp.llama_chat_format` before).
 The family matters beyond vision: a Qwen3.5 file handed the Qwen3-VL handler
