@@ -116,6 +116,11 @@ const PROMPT_GUIDES = [
 const MODE_IMAGE = "image";
 const MODE_REFERENCE = "reference";
 const KEYFRAME_FIRST = "first";
+const MEDIA_FIT_NONE = "none";
+const MEDIA_FIT_PAD = "pad";
+const MEDIA_FIT_PAD_BLUR = "pad_blur";
+const MEDIA_ALIGN_CENTER = "center";
+const MEDIA_FIT_PROP = "minimax_h3_media_fit";
 const RESOLUTION_CUSTOM = "custom";
 const REF_IMAGE_MATCH = "match";
 const REF_IMAGE_1K = "1k";
@@ -265,6 +270,10 @@ const TEXT = {
     promptOptimizerSceneGuide: ZH_BROWSER ? "\u63d0\u793a\u8bcd\u65b9\u6848" : "Prompt Guide",
     fps: ZH_BROWSER ? "\u5e27\u7387 (FPS)" : "Frame rate (FPS)",
     keyframeRole: ZH_BROWSER ? "\u9996\u5c3e\u5e27\u8bbe\u7f6e" : "First/last frame setup",
+    mediaFitTarget: ZH_BROWSER ? "\u9002\u914d\u8bbe\u7f6e\u5bf9\u8c61" : "Fit: image",
+    mediaFit: ZH_BROWSER ? "\u56fe\u7247\u9002\u914d" : "Image fit",
+    mediaAlign: ZH_BROWSER ? "\u586b\u5145\u65f6\u4f4d\u7f6e" : "Padded position",
+    mediaFitNoImage: ZH_BROWSER ? "\uff08\u672a\u8fde\u63a5\u56fe\u7247\uff09" : "(no image connected)",
     refImageSize: ZH_BROWSER ? "\u53c2\u8003\u56fe\u5c3a\u5bf8" : "Reference size",
     referenceMentionMode: ZH_BROWSER ? "@\u5f15\u7528\u65b9\u5f0f" : "@ reference mode",
     mentionByFilename: ZH_BROWSER ? "\u6309\u6587\u4ef6\u540d" : "By filename",
@@ -289,6 +298,62 @@ const TEXT = {
     videoCount: ZH_BROWSER ? "\u89c6\u9891\u6570\u91cf" : "Video count",
     audioCount: ZH_BROWSER ? "\u97f3\u9891\u6570\u91cf" : "Audio count",
 };
+const MEDIA_FIT_LABELS = {
+    [MEDIA_FIT_NONE]: ZH_BROWSER ? "\u4e0d\u586b\u5145" : "No padding",
+    [MEDIA_FIT_PAD]: ZH_BROWSER ? "\u5b8c\u6574\u663e\u793a\uff08\u9ed1\u8fb9\uff09" : "Fit whole image (black bars)",
+    [MEDIA_FIT_PAD_BLUR]: ZH_BROWSER ? "\u5b8c\u6574\u663e\u793a\uff08\u8fb9\u7f18\u5ef6\u4f38\u6a21\u7cca\uff09" : "Fit whole image (blurred edges)",
+};
+const MEDIA_ALIGN_LABELS = {
+    top_left: ZH_BROWSER ? "\u5de6\u4e0a" : "Top left",
+    top: ZH_BROWSER ? "\u4e0a\u4e2d" : "Top center",
+    top_right: ZH_BROWSER ? "\u53f3\u4e0a" : "Top right",
+    left: ZH_BROWSER ? "\u5de6\u4e2d" : "Center left",
+    center: ZH_BROWSER ? "\u5c45\u4e2d" : "Center",
+    right: ZH_BROWSER ? "\u53f3\u4e2d" : "Center right",
+    bottom_left: ZH_BROWSER ? "\u5de6\u4e0b" : "Bottom left",
+    bottom: ZH_BROWSER ? "\u4e0b\u4e2d" : "Bottom center",
+    bottom_right: ZH_BROWSER ? "\u53f3\u4e0b" : "Bottom right",
+};
+const MEDIA_FIT_ALIASES = {
+    [MEDIA_FIT_NONE]: MEDIA_FIT_NONE,
+    "\u4e0d\u586b\u5145": MEDIA_FIT_NONE,
+    "No padding": MEDIA_FIT_NONE,
+    [MEDIA_FIT_PAD]: MEDIA_FIT_PAD,
+    "\u5b8c\u6574\u663e\u793a\uff08\u9ed1\u8fb9\uff09": MEDIA_FIT_PAD,
+    "Fit whole image (black bars)": MEDIA_FIT_PAD,
+    [MEDIA_FIT_PAD_BLUR]: MEDIA_FIT_PAD_BLUR,
+    "\u5b8c\u6574\u663e\u793a\uff08\u8fb9\u7f18\u5ef6\u4f38\u6a21\u7cca\uff09": MEDIA_FIT_PAD_BLUR,
+    "Fit whole image (blurred edges)": MEDIA_FIT_PAD_BLUR,
+};
+const MEDIA_ALIGN_ALIASES = {
+    top_left: "top_left",
+    "\u5de6\u4e0a": "top_left",
+    "Top left": "top_left",
+    top: "top",
+    "\u4e0a\u4e2d": "top",
+    "Top center": "top",
+    top_right: "top_right",
+    "\u53f3\u4e0a": "top_right",
+    "Top right": "top_right",
+    left: "left",
+    "\u5de6\u4e2d": "left",
+    "Center left": "left",
+    center: "center",
+    "\u5c45\u4e2d": "center",
+    "Center": "center",
+    right: "right",
+    "\u53f3\u4e2d": "right",
+    "Center right": "right",
+    bottom_left: "bottom_left",
+    "\u5de6\u4e0b": "bottom_left",
+    "Bottom left": "bottom_left",
+    bottom: "bottom",
+    "\u4e0b\u4e2d": "bottom",
+    "Bottom center": "bottom",
+    bottom_right: "bottom_right",
+    "\u53f3\u4e0b": "bottom_right",
+    "Bottom right": "bottom_right",
+};
 const OPTION_DEFS = {
     mode: {
         [MODE_IMAGE]: ZH_BROWSER ? "\u56fe\u751f\u6216\u9996\u5c3e\u5e27" : "I2V or First/Last Frame",
@@ -298,6 +363,8 @@ const OPTION_DEFS = {
         first: ZH_BROWSER ? "\u9996\u5e27\u4f18\u5148" : "First frame priority",
         last: ZH_BROWSER ? "\u5c3e\u5e27\u4f18\u5148" : "Last frame priority",
     },
+    media_fit: MEDIA_FIT_LABELS,
+    media_align: MEDIA_ALIGN_LABELS,
     ref_image_size: {
         [REF_IMAGE_MATCH]: ZH_BROWSER ? "\u5339\u914d\u751f\u6210\u5206\u8fa8\u7387" : "Match generation size",
         [REF_IMAGE_1K]: ZH_BROWSER ? "1K \u9762\u79ef\uff08\u7ea61MP\uff09" : "1K area (~1MP)",
@@ -362,6 +429,8 @@ const OPTION_ALIASES = {
         "\u5c3e\u5e27\u4f18\u5148": "last",
         "Last frame priority": "last",
     },
+    media_fit: MEDIA_FIT_ALIASES,
+    media_align: MEDIA_ALIGN_ALIASES,
     ref_image_size: {
         [REF_IMAGE_MATCH]: REF_IMAGE_MATCH,
         "\u5339\u914d\u751f\u6210\u5206\u8fa8\u7387": REF_IMAGE_MATCH,
@@ -734,7 +803,7 @@ function localizeNodeInstance(node) {
     }
     if (!isTarget(node)) return;
     node.title = TEXT.mainTitle;
-    const labels = { mode: TEXT.mode, prompt: TEXT.prompt, resolution: TEXT.resolution, aspect_ratio: TEXT.aspectRatio, width: TEXT.width, height: TEXT.height, seconds: TEXT.seconds, advanced: TEXT.advanced, prompt_optimizer_settings: TEXT.promptOptimizerSettings, prompt_optimizer_scene_guide: TEXT.promptOptimizerSceneGuide, prompt_optimizer_force: TEXT.promptOptimizerForce, fps: TEXT.fps, keyframe_role: TEXT.keyframeRole, ref_image_size: TEXT.refImageSize, reference_mention_mode: TEXT.referenceMentionMode };
+    const labels = { mode: TEXT.mode, prompt: TEXT.prompt, resolution: TEXT.resolution, aspect_ratio: TEXT.aspectRatio, width: TEXT.width, height: TEXT.height, seconds: TEXT.seconds, advanced: TEXT.advanced, prompt_optimizer_settings: TEXT.promptOptimizerSettings, prompt_optimizer_scene_guide: TEXT.promptOptimizerSceneGuide, prompt_optimizer_force: TEXT.promptOptimizerForce, fps: TEXT.fps, keyframe_role: TEXT.keyframeRole, media_fit_target: TEXT.mediaFitTarget, media_fit: TEXT.mediaFit, media_align: TEXT.mediaAlign, ref_image_size: TEXT.refImageSize, reference_mention_mode: TEXT.referenceMentionMode };
     for (const widget of node.widgets || []) {
         if (labels[widget.name]) widget.label = labels[widget.name];
         localizeComboWidget(widget);
@@ -1931,7 +2000,13 @@ function patchGraphToPrompt() {
             for (let index = 1; index <= MAX_MEDIA; index += 1) {
                 delete promptNode.inputs[`media_${index}`];
                 delete promptNode.inputs[`media_type_${index}`];
+                delete promptNode.inputs[`media_fit_${index}`];
+                delete promptNode.inputs[`media_align_${index}`];
             }
+            // Editing rows only: what they edit is sent per image further down.
+            delete promptNode.inputs.media_fit_target;
+            delete promptNode.inputs.media_fit;
+            delete promptNode.inputs.media_align;
             if (node.__h3Editor) syncPromptFromEditor(node, false);
             const runtimeLinks = mediaBridgeLink
                 ? []
@@ -1991,6 +2066,15 @@ function patchGraphToPrompt() {
             promptNode.inputs.prompt_optimizer_prompt_connected = hasPromptConnection;
             promptNode.inputs.fps = Number(getWidgetValue(node, "fps", 24));
             promptNode.inputs.keyframe_role = canonicalOption("keyframe_role", getWidgetValue(node, "keyframe_role", KEYFRAME_FIRST));
+            // Numbered like `media_N` - and, for a bridge, like the bundle items
+            // `pack` numbers, which is the order `promptLinks` is in.
+            promptLinks.forEach((link, index) => {
+                if (String(link.media_type || "image").toLowerCase() !== "image") return;
+                const setting = mediaFitSetting(node, link);
+                if (setting.fit === MEDIA_FIT_NONE) return;
+                promptNode.inputs[`media_fit_${index + 1}`] = setting.fit;
+                promptNode.inputs[`media_align_${index + 1}`] = setting.align;
+            });
             promptNode.inputs.ref_image_size = canonicalOption("ref_image_size", getWidgetValue(node, "ref_image_size", REF_IMAGE_1K));
             promptNode.inputs.reference_mention_mode = canonicalOption("reference_mention_mode", getWidgetValue(node, "reference_mention_mode", "index"));
         }
@@ -2166,6 +2250,9 @@ function refreshMentionPreviews() {
     for (const node of app.graph?._nodes || []) {
         if (!isTarget(node)) continue;
         normalizeLinks(node);
+        // A restore-style sync: the rows change what they show, and the prompt
+        // editor absorbs the one row the position can add or remove.
+        syncModeWidgets(node, { adjustHeight: false });
         if (!isReferenceMode(node)) {
             closeMentionMenu(node);
             continue;
@@ -3849,8 +3936,78 @@ function setConditionalWidgetVisible(node, widget, visible, { adjustHeight = tru
     return true;
 }
 
+function mediaFitKey(link) {
+    return `${Number(link?.source_id)}:${Number(link?.source_slot) || 0}`;
+}
+
+function mediaFitImageLinks(node) {
+    return effectiveMediaLinks(node).filter((link) => String(link.media_type || "image").toLowerCase() === "image");
+}
+
+/**
+ * Per-image padding lives in one node property keyed by the image's source
+ * (node id + output slot), not on the virtual link entries: a Media Bridge
+ * workflow has no virtual links, and a key that names the source follows the
+ * image through reordering and through `keyframe_role` swapping the frames.
+ */
+function mediaFitSetting(node, link) {
+    const stored = node?.properties?.[MEDIA_FIT_PROP]?.[mediaFitKey(link)] || {};
+    const fit = canonicalOption("media_fit", stored.fit ?? MEDIA_FIT_NONE);
+    const align = canonicalOption("media_align", stored.align ?? MEDIA_ALIGN_CENTER);
+    return {
+        fit: Object.prototype.hasOwnProperty.call(MEDIA_FIT_LABELS, fit) ? fit : MEDIA_FIT_NONE,
+        align: Object.prototype.hasOwnProperty.call(MEDIA_ALIGN_LABELS, align) ? align : MEDIA_ALIGN_CENTER,
+    };
+}
+
+function setMediaFitSetting(node, link, patch) {
+    if (!node || !link) return;
+    node.properties ||= {};
+    const map = { ...(node.properties[MEDIA_FIT_PROP] || {}) };
+    const next = { ...mediaFitSetting(node, link), ...patch };
+    if (next.fit === MEDIA_FIT_NONE && next.align === MEDIA_ALIGN_CENTER) delete map[mediaFitKey(link)];
+    else map[mediaFitKey(link)] = next;
+    node.properties[MEDIA_FIT_PROP] = map;
+}
+
+function selectedMediaFitLink(node) {
+    const links = mediaFitImageLinks(node);
+    const index = Math.min(Math.max(0, Number(node?.__h3MediaFitTarget) || 0), Math.max(0, links.length - 1));
+    return { links, index, link: links[index] || null };
+}
+
+/**
+ * Point the three fit rows at the connected images: the target row lists them
+ * the way the mention picker names them, and the fit / position rows show the
+ * selected image's stored setting. The widgets hold display state only.
+ */
+function syncMediaFitWidgets(node) {
+    const target = getWidget(node, "media_fit_target");
+    if (!target || !getWidget(node, "media_fit") || !getWidget(node, "media_align")) return;
+    const { links, index, link } = selectedMediaFitLink(node);
+    const labels = links.length
+        ? links.map((item, position) => {
+            const source = app.graph?.getNodeById?.(Number(item.source_id));
+            const filename = sourceFilename(source, "image");
+            const name = `${LABELS.image}${position + 1}`;
+            return filename ? `${name} \u00b7 ${truncateMentionLabel(filename)}` : name;
+        })
+        : [TEXT.mediaFitNoImage];
+    node.__h3MediaFitTarget = index;
+    target.options ||= {};
+    target.options.values = labels;
+    setConfiguredWidgetValue(node, "media_fit_target", labels[index]);
+    const setting = link ? mediaFitSetting(node, link) : { fit: MEDIA_FIT_NONE, align: MEDIA_ALIGN_CENTER };
+    setConfiguredWidgetValue(node, "media_fit", MEDIA_FIT_LABELS[setting.fit]);
+    setConfiguredWidgetValue(node, "media_align", MEDIA_ALIGN_LABELS[setting.align]);
+}
+
 function syncModeWidgets(node, { adjustHeight = true } = {}) {
     const advanced = isAdvancedEnabled(node);
+    // Before the visibility below: the alignment row follows the fit of the
+    // image that is selected now, which a link change may have replaced.
+    syncMediaFitWidgets(node);
+    const mediaPadded = canonicalOption("media_fit", getWidgetValue(node, "media_fit", MEDIA_FIT_NONE)) !== MEDIA_FIT_NONE;
     const changed = [
         setConditionalWidgetVisible(node, getWidget(node, "fps"), advanced, { adjustHeight }),
         setConditionalWidgetVisible(node, getWidget(node, "keyframe_role"), advanced && !isReferenceMode(node), { adjustHeight }),
@@ -3862,6 +4019,10 @@ function syncModeWidgets(node, { adjustHeight = true } = {}) {
         setConditionalWidgetVisible(node, getWidget(node, "prompt_optimizer_settings"), advanced, { adjustHeight }),
         setConditionalWidgetVisible(node, getWidget(node, "prompt_optimizer_scene_guide"), advanced, { adjustHeight }),
         setConditionalWidgetVisible(node, getWidget(node, "prompt_optimizer_force"), advanced, { adjustHeight }),
+        setConditionalWidgetVisible(node, getWidget(node, "media_fit_target"), advanced, { adjustHeight }),
+        setConditionalWidgetVisible(node, getWidget(node, "media_fit"), advanced, { adjustHeight }),
+        // The position only means something once there is free space to place the image in.
+        setConditionalWidgetVisible(node, getWidget(node, "media_align"), advanced && mediaPadded, { adjustHeight }),
     ].some(Boolean);
     if (changed) {
         refreshVueNodeWidgets(node);
@@ -6186,6 +6347,8 @@ function isTransportInputName(name) {
     const value = String(name || "");
     return /^media_[0-9]+$/i.test(value)
         || /^media_type_[0-9]+$/i.test(value)
+        || /^media_fit_[0-9]+$/i.test(value)
+        || /^media_align_[0-9]+$/i.test(value)
         || value === "prompt_needs_optimization"
         || value === "prompt_optimizer_resources"
         || value === "prompt_optimizer_marker"
@@ -6427,6 +6590,9 @@ function repairConfiguredWidgetValues(node, info) {
         prompt_optimizer_settings: false,
         prompt_optimizer_scene_guide: "none",
         prompt_optimizer_force: false,
+        media_fit_target: "image_1",
+        media_fit: MEDIA_FIT_NONE,
+        media_align: MEDIA_ALIGN_CENTER,
     };
     const names = Object.keys(defaults);
     const values = raw;
@@ -6465,6 +6631,11 @@ function repairConfiguredWidgetValues(node, info) {
         // Absent from workflows saved before the toggle existed.
         // Strict on purpose: whatever else sits in that slot must not arm it.
         prompt_optimizer_force: values[14] === true,
+        // Display state of the fit rows; `syncMediaFitWidgets` fills them from
+        // the per-image property once the links can be resolved.
+        media_fit_target: defaults.media_fit_target,
+        media_fit: defaults.media_fit,
+        media_align: defaults.media_align,
     };
     for (const name of names) setConfiguredWidgetValue(node, name, normalized[name]);
     info.widgets_values = names.map((name) => normalized[name]);
@@ -6527,6 +6698,26 @@ function installNode(nodeType, nodeData) {
             const originalCallback = advancedWidget.callback;
             advancedWidget.callback = (value) => {
                 originalCallback?.call(advancedWidget, value);
+                syncModeWidgets(this);
+                repairNodeLayout(this);
+                this.setDirtyCanvas?.(true, true);
+            };
+        }
+        for (const name of ["media_fit_target", "media_fit", "media_align"]) {
+            const fitWidget = getWidget(this, name);
+            if (!fitWidget || fitWidget.__h3ConditionalCallbackBound) continue;
+            fitWidget.__h3ConditionalCallbackBound = true;
+            const originalCallback = fitWidget.callback;
+            fitWidget.callback = (value) => {
+                originalCallback?.call(fitWidget, value);
+                if (name === "media_fit_target") {
+                    const picked = (fitWidget.options?.values || []).indexOf(value);
+                    if (picked >= 0) this.__h3MediaFitTarget = picked;
+                } else {
+                    const option = name === "media_fit" ? "media_fit" : "media_align";
+                    const key = name === "media_fit" ? "fit" : "align";
+                    setMediaFitSetting(this, selectedMediaFitLink(this).link, { [key]: canonicalOption(option, value) });
+                }
                 syncModeWidgets(this);
                 repairNodeLayout(this);
                 this.setDirtyCanvas?.(true, true);

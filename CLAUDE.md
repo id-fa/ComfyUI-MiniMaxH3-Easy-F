@@ -142,6 +142,33 @@ snapped to `5 + 17n` (`_frame_length`); reference images use a single uniform sc
 `_reference_aligned_size` (never non-uniform stretching, never cropping); `original` mode skips
 image-side resizing and reads the latent grid back from the VAE.
 
+**Per-image padding** (`_fit_image`, `MEDIA_FIT_*` / `MEDIA_ALIGNS`): an image may be padded to the
+canvas aspect ratio instead of the upstream framing (`none`) — `pad` fills with black, `pad_blur` with
+the border pixels replicated outward and gaussian-blurred, the image pasted back sharp; the align id
+places it. There is no transparent fill and there cannot be one: keyframes and references both go
+through a 3-channel VAE with no mask, so the model sees the bars as picture.
+- Image mode: `_empty_image_conditioning` contains the keyframe in the canvas. The pair rides on
+  `_MiniMaxH3KeyframeSource` because `MiniMaxH3EasySecondPassConditioning` re-frames the source at
+  another resolution and must not fall back to a crop.
+- Reference mode: nothing was ever cropped here — the *model* re-frames a reference whose shape
+  differs from the video. `_reference_conditioning` therefore sizes a padded image as
+  `_padded_reference_size` (its pixels grown to the canvas ratio) through the usual
+  `_reference_aligned_size` / `_original_reference_size`, and `_fit_image` does the contain + fill
+  into that target. The "never cropping, uniform scale" rule above still holds for the image itself.
+- Transport is the same split as the media links: the server reads hidden `media_fit_N` /
+  `media_align_N` (`_media_fit_settings`, keyed by `_MediaInput.input_index`, so a bridge's `1..n`
+  numbering works unchanged). The visible `media_fit_target` / `media_fit` / `media_align` widgets are
+  **editor state only** — declared in `INPUT_TYPES` so they are ordinary combos with fixed
+  `widgets_values` positions (optional, after `prompt_optimizer_force`, for that widget's reason),
+  but `graphToPrompt` deletes them and the server never reads them.
+- The JS keeps the settings in `node.properties["minimax_h3_media_fit"]` (`MEDIA_FIT_PROP`), keyed by
+  `source_id:source_slot` rather than on the virtual link entries, because a bridged node has none;
+  everything goes through `effectiveMediaLinks()`. `syncMediaFitWidgets` (run at the top of
+  `syncModeWidgets`, and from `refreshMentionPreviews` on link changes) rewrites the target combo's
+  options and loads the selected image's values into the other two; their callbacks write the
+  property. `media_fit_target` is deliberately not in `OPTION_DEFS`: its options are the connected
+  images, not a fixed list.
+
 A reference video's soundtrack comes out of the `VIDEO` (upstream takes it as a separate `AUDIO`
 input), so `_encode_reference_audio` gets `max_seconds` and trims it to the frames that survived the
 `5 + 17n` snap — otherwise the pair desynchronises and the audio VAE asks for ~0.12 GB of VRAM per
@@ -152,7 +179,7 @@ memory; the encode translates it back.
 ## Cross-file invariants
 
 Constants are duplicated between `nodes.py` and `web/minimax_h3_easy_f_ui.js` and must be edited in both:
-`MAX_MEDIA`, `MIN_SECONDS` / `MAX_SECONDS`, mode ids, `KEYFRAME_*`, `REF_IMAGE_*`,
+`MAX_MEDIA`, `MIN_SECONDS` / `MAX_SECONDS`, mode ids, `KEYFRAME_*`, `MEDIA_FIT_*` and the align ids, `REF_IMAGE_*`,
 `REFERENCE_MENTION_*`, `RESOLUTION_CUSTOM`, the resolution/aspect lists, `OPTIMIZER_VIDEO_SAMPLES`,
 `OPTIMIZER_TOKEN_HEADER` (`PROMPT_OPTIMIZER_TOKEN_HEADER` in JS), every optimizer settings key (both
 sides normalize independently, and the server's normalization is authoritative; `allowed_api_urls` is

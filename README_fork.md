@@ -1152,3 +1152,75 @@ deleted.
 
 `web/minimax_h3_easy_f_ui.js` only, and it supersedes no upstream section. **Hard
 refresh the browser.**
+
+---
+
+## Padding images that do not match the video's aspect ratio
+
+An image whose aspect ratio differs from the selected video size loses part of
+itself on the way into the video:
+
+- in **image mode**, a first or last frame is scaled to cover the canvas and
+  center-cropped;
+- in **reference mode** the node itself does not crop — the reference keeps its
+  own shape — but H3 then re-frames it to fill the video, which looks the same
+  from the outside.
+
+Three rows under **Advanced options** now let each connected image be padded
+out to the video's aspect ratio instead, so the whole picture is what the model
+is given:
+
+| Row | What it does |
+| --- | --- |
+| **Fit: image** | Picks which connected image the two rows below edit. The list names the images the way the `@` picker does (`Image1 · file.png`, …) |
+| **Image fit** | *No padding* (default, the behaviour above), *Fit whole image (black bars)*, or *Fit whole image (blurred edges)* — the image's own border pixels stretched outward and blurred |
+| **Padded position** | Shown while the selected image is padded: top left, top center, top right, center left, center (default), center right, bottom left, bottom center, bottom right. It decides where the image sits and therefore which sides receive the padding |
+
+Every image keeps its own setting. Select another image in **Fit: image** and
+the two rows below switch to that image's values.
+
+What the padding does in each mode:
+
+- **Image mode**: the keyframe is scaled to fit inside the canvas and the rest
+  of the frame is filled. The setting belongs to the image, so it follows it
+  when **First/last frame setup** swaps which image is the first frame.
+- **Reference mode**: the image is padded to the video's aspect ratio first and
+  then sized by **Reference size** as before (uniform scale, 32 px grid). With
+  *Original (no scaling)* the padded picture is kept at the image's own pixel
+  size, give or take the grid alignment.
+
+Things to know:
+
+- **There is no transparent padding.** Both a keyframe and a reference go
+  through a 3-channel VAE as a whole picture; nothing in them can say "no
+  content here". Black is the closest thing, and the model treats the bars as
+  part of the image — a padded first frame usually gives a letterboxed shot,
+  and a padded reference may carry its bars into the result unless the prompt
+  says otherwise.
+- In reference mode this is a hint, not a guarantee: H3 composes the video from
+  its references, and may still re-frame a padded one.
+- The image itself stays sharp: only the padding is blurred, and the blur
+  radius follows the width of the padded band.
+- Reference **videos** and audio are not affected; only images are listed.
+- The settings are stored with the node, keyed by the node and output an image
+  comes from. They therefore survive reordering the links, and are dropped for
+  an image that is replaced by one from a different node. Workflows using the
+  **Media Bridge** are covered the same way.
+- **MiniMax H3 Easy Second Pass Conditioning** rebuilds each keyframe with the
+  fit and position its image had, so both passes are framed alike.
+- API / headless use: the three rows are editor state and are not sent. The
+  server reads hidden `media_fit_N` (`pad` or `pad_blur`) and `media_align_N`
+  (`top_left`, `top`, `top_right`, `left`, `center`, `right`, `bottom_left`,
+  `bottom`, `bottom_right`) inputs, numbered like `media_N` — or, with a Media
+  Bridge, by the position of the image among the connected bridge inputs
+  (images, then videos, then audio).
+- The new inputs are optional and the last widgets of the node, so workflows
+  and API prompts saved before them load and run as before.
+
+This supersedes upstream's statement that a first/last-frame image whose aspect
+ratio differs from the video size "uses a centered crop": that is now the
+default, not the only option.
+
+### Scope
+
+`nodes.py` and `web/minimax_h3_easy_f_ui.js`. **Restart ComfyUI and hard refresh.**
