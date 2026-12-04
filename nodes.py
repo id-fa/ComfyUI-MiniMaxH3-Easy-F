@@ -55,6 +55,7 @@ from comfy_api.latest import InputImpl, Types
 from comfy_execution.graph_utils import ExecutionBlocker
 from comfy_extras import nodes_audio, nodes_custom_sampler
 from comfy_extras import nodes_minimax_h3 as h3
+from . import optimizer_guard
 from .h3_latent_upscaler import MiniMaxH3EasyLatentUpscaler3D, scan_models as scan_latent_upscaler_models
 from .sampling_strategies import (
     SAMPLING_PLAN_TYPE,
@@ -316,6 +317,8 @@ PROMPT_OPTIMIZER_CONFIG_DEFAULTS = {
     "read_media": False,
     "optimize_on_run": False,
     "unload_ollama_after_optimize": True,
+    # Fork: hand-edited only, see optimizer_guard.py.
+    **optimizer_guard.owner_settings(None),
 }
 
 
@@ -700,6 +703,7 @@ def _normalize_prompt_optimizer_config(value: Mapping[str, Any] | None) -> dict[
         "read_media": bool(read_media),
         "optimize_on_run": bool(optimize_on_run),
         "unload_ollama_after_optimize": bool(unload_ollama_after_optimize),
+        **optimizer_guard.owner_settings(source),
     }
 
 
@@ -722,7 +726,7 @@ def _read_prompt_optimizer_config() -> dict[str, Any]:
             with open(path, "r", encoding="utf-8") as handle:
                 payload = json.load(handle)
         except (FileNotFoundError, json.JSONDecodeError, OSError, TypeError, ValueError):
-            return dict(PROMPT_OPTIMIZER_CONFIG_DEFAULTS)
+            return _normalize_prompt_optimizer_config(None)
     return _normalize_prompt_optimizer_config(payload)
 
 
@@ -754,6 +758,22 @@ def _write_prompt_optimizer_config(value: Mapping[str, Any] | None) -> dict[str,
     return normalized
 
 
+def _update_prompt_optimizer_config(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Apply what the settings dialog sent, which is less than the whole file.
+
+    Fork: the route saves through this, never `_write_prompt_optimizer_config`
+    directly, so a request can neither edit the allowlists nor blank the key.
+    """
+    with _PROMPT_OPTIMIZER_CONFIG_LOCK:
+        normalized = _normalize_prompt_optimizer_config(
+            optimizer_guard.merge_update(payload, _read_prompt_optimizer_config())
+        )
+        # Refuse the URL at save time so the dialog says why, not the next run.
+        if normalized["api_url"]:
+            optimizer_guard.check_destination(_normalize_optimizer_base_url(normalized["api_url"]))
+        return _write_prompt_optimizer_config(normalized)
+
+
 _OPTIMIZER_KNOWN_ENDPOINT_SUFFIXES = (
     "/v1/chat/completions",
     "/chat/completions",
@@ -767,13 +787,9 @@ _OPTIMIZER_GEMINI_ENDPOINT_RE = re.compile(
 
 
 def _normalize_optimizer_base_url(api_url: str) -> str:
-    base = str(api_url or "").strip()
-    if not base:
-        raise ValueError("Prompt optimization API URL is required")
-    if not re.match(r"^https?://", base, flags=re.I):
-        base = "https://" + base
-    parsed = urllib.parse.urlsplit(base)
-    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), parsed.query, ""))
+    # Fork: a bare local `host:port` becomes http://, and other schemes are
+    # left for the allowlist check to refuse.
+    return optimizer_guard.normalize_base_url(api_url)
 
 
 def _optimizer_endpoint_kind(value: str) -> str:
@@ -891,10 +907,11 @@ def _normalize_ollama_unload_url(api_url: str) -> str:
 
 def _unload_ollama_model(api_url: str, model: str, timeout_seconds: float) -> None:
     try:
-        response = requests.post(
+        response = optimizer_guard.http_request(
+            "POST",
             _normalize_ollama_unload_url(api_url),
+            min(10.0, max(1.0, float(timeout_seconds))),
             json={"model": str(model or "").strip(), "keep_alive": 0},
-            timeout=min(10.0, max(1.0, float(timeout_seconds))),
         )
         response.raise_for_status()
     except Exception as exc:
@@ -1066,12 +1083,16 @@ def _optimizer_http_json(
         else:
             content = user_prompt
         payload = {"model": model, "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": content}], "stream": False, "temperature": 0.35, "max_tokens": output_budget}
+    # Fork: checked out here because the `except ValueError` below would report
+    # a refused destination as invalid JSON. `http_request` checks again.
+    optimizer_guard.check_destination(url)
     try:
-        response = requests.post(
+        response = optimizer_guard.http_request(
+            "POST",
             url,
+            timeout_seconds,
             json=payload,
             headers=headers,
-            timeout=max(1.0, float(timeout_seconds)),
         )
         response.raise_for_status()
         data = response.json()
@@ -2164,19 +2185,40 @@ def _register_prompt_optimizer_route() -> bool:
 
     @routes.get("/minimax_h3_easy/prompt_optimizer_settings")
     async def _prompt_optimizer_settings_get(request):
-        return web.json_response({"ok": True, "settings": _read_prompt_optimizer_config()})
+        # Fork: the one route without the token, because this is where the
+        # editor gets it. A page from anywhere else can send this request but
+        # not read the answer.
+        denied = optimizer_guard.refusal(request, token=False)
+        if denied is not None:
+            return denied
+        return web.json_response({
+            "ok": True,
+            "settings": optimizer_guard.public_settings(_read_prompt_optimizer_config()),
+            "token": optimizer_guard.ROUTE_TOKEN,
+        })
 
     @routes.post("/minimax_h3_easy/prompt_optimizer_settings")
     async def _prompt_optimizer_settings_post(request):
+        denied = optimizer_guard.refusal(request)
+        if denied is not None:
+            return denied
         try:
             payload = await request.json()
-            settings = _write_prompt_optimizer_config(payload if isinstance(payload, dict) else {})
-            return web.json_response({"ok": True, "settings": settings})
+            settings = await asyncio.to_thread(
+                _update_prompt_optimizer_config, payload if isinstance(payload, dict) else {},
+            )
+            return web.json_response({"ok": True, "settings": optimizer_guard.public_settings(settings)})
+        except ValueError as exc:
+            # A URL off the allowlist, or not a URL: the dialog shows the reason.
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
 
     @routes.post("/minimax_h3_easy/prompt_optimize")
     async def _prompt_optimize(request):
+        denied = optimizer_guard.refusal(request)
+        if denied is not None:
+            return denied
         try:
             payload = await request.json()
             prompt = str(payload.get("prompt") or "")

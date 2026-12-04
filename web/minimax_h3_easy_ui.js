@@ -1,5 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
+import { callPromptOptimizerRoute, rememberPromptOptimizerToken } from "./minimax_h3_easy_f_guard.js";
 
 const NODE_CLASS = "MiniMaxH3Easy";
 const IMAGE_CLASS = "MiniMaxH3EasyImage";
@@ -36,6 +37,10 @@ const PROMPT_OPTIMIZER_SETTINGS_DEFAULTS = Object.freeze({
     read_media: false,
     optimize_on_run: false,
     unload_ollama_after_optimize: true,
+    // Fork: server-owned and display only. The key itself never reaches the
+    // editor, and the allowlist is hand-edited in prompt_optimizer.json.
+    api_key_set: false,
+    allowed_api_urls: [],
 });
 let promptOptimizerSettingsCache = { ...PROMPT_OPTIMIZER_SETTINGS_DEFAULTS };
 let promptOptimizerSettingsLoaded = false;
@@ -153,6 +158,15 @@ const TEXT = {
     apiFormat: ZH_BROWSER ? "API \u683c\u5f0f" : "API format",
     apiUrl: ZH_BROWSER ? "API \u5730\u5740" : "API URL",
     apiKey: "API Key",
+    apiKeyStored: ZH_BROWSER ? "\u5df2\u4fdd\u5b58 - \u8f93\u5165\u4ee5\u66ff\u6362" : "stored - type to replace it",
+    apiUrlHint: ZH_BROWSER
+        ? "\u8bf7\u6c42\u53ea\u4f1a\u53d1\u9001\u5230\u4ee5\u4e0b\u76ee\u6807\uff08\u534f\u8bae\u3001\u4e3b\u673a\u548c\u7aef\u53e3\u5fc5\u987b\u4e00\u81f4\uff09\uff1a"
+        : "Requests are only sent to these destinations (scheme, host and port must match): ",
+    apiUrlHintNone: ZH_BROWSER ? "\u65e0" : "none",
+    apiUrlHintEdit: ZH_BROWSER
+        ? "\u3002\u8981\u6dfb\u52a0\uff0c\u8bf7\u7f16\u8f91 nodes.py \u65c1\u7684 prompt_optimizer.json \u4e2d\u7684 \"allowed_api_urls\"\uff1b\u6b64\u5bf9\u8bdd\u6846\u65e0\u6cd5\u66f4\u6539\u8be5\u5217\u8868\u3002"
+        : ". To add one, edit \"allowed_api_urls\" in prompt_optimizer.json next to nodes.py; this dialog cannot "
+        + "change the list.",
     apiModel: ZH_BROWSER ? "\u6a21\u578b\u540d" : "Model",
     promptLanguage: ZH_BROWSER ? "\u63d0\u793a\u8bcd\u8bed\u8a00" : "Prompt language",
     promptGuide: ZH_BROWSER ? "\u63d0\u793a\u8bcd\u65b9\u6848" : "Prompt Guide",
@@ -5097,6 +5111,10 @@ function normalizePromptOptimizerSettings(value) {
         read_media: asBoolean(source.read_media, false),
         optimize_on_run: asBoolean(source.optimize_on_run, false),
         unload_ollama_after_optimize: asBoolean(source.unload_ollama_after_optimize, true),
+        api_key_set: asBoolean(source.api_key_set, false),
+        allowed_api_urls: Array.isArray(source.allowed_api_urls)
+            ? source.allowed_api_urls.map((item) => String(item || "").trim()).filter(Boolean)
+            : [],
     };
 }
 
@@ -5115,6 +5133,7 @@ async function loadPromptOptimizerSettings({ force = false } = {}) {
         const response = await api.fetchApi(PROMPT_OPTIMIZER_SETTINGS_ENDPOINT);
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data?.ok) throw new Error(data?.error || `HTTP ${response.status}`);
+        rememberPromptOptimizerToken(data.token);
         promptOptimizerSettingsCache = normalizePromptOptimizerSettings(data.settings);
         promptOptimizerSettingsLoaded = true;
         syncPromptOptimizerNodes();
@@ -5125,12 +5144,16 @@ async function loadPromptOptimizerSettings({ force = false } = {}) {
     return promptOptimizerSettingsPromise;
 }
 
-async function savePromptOptimizerSettings(value) {
-    const settings = normalizePromptOptimizerSettings(value);
-    const response = await api.fetchApi(PROMPT_OPTIMIZER_SETTINGS_ENDPOINT, {
+async function savePromptOptimizerSettings(value, keepApiKey = false) {
+    // Fork: the server's own fields are not sent back - it would ignore them
+    // anyway, and the allowlist in particular is what a request may not set.
+    const { api_key_set: _apiKeySet, allowed_api_urls: _allowedApiUrls, ...settings } = normalizePromptOptimizerSettings(value);
+    const response = await callPromptOptimizerRoute(PROMPT_OPTIMIZER_SETTINGS_ENDPOINT, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(settings),
+        // The dialog never received the stored key, so an untouched field has
+        // to say "leave it" rather than send its own emptiness.
+        body: JSON.stringify({ ...settings, api_key_keep: keepApiKey }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data?.ok) throw new Error(data?.error || `HTTP ${response.status}`);
@@ -5379,7 +5402,21 @@ async function openPromptOptimizerSettings(node) {
     apiKey.type = "password";
     apiKey.autocomplete = "off";
     apiKey.spellcheck = false;
-    apiKey.value = promptOptimizerSettingsCache.api_key;
+    // Fork: empty even when a key is stored, because the server keeps it to
+    // itself. Typing replaces it (typing and clearing removes it), and leaving
+    // the field alone keeps it.
+    apiKey.value = "";
+    apiKey.placeholder = promptOptimizerSettingsCache.api_key_set ? TEXT.apiKeyStored : "";
+    let apiKeyTouched = false;
+    apiKey.addEventListener("input", () => { apiKeyTouched = true; });
+    // Where the server is willing to send a request. Not editable from here.
+    const apiUrlHint = document.createElement("p");
+    apiUrlHint.className = "h3-optimizer-settings-hint";
+    apiUrlHint.textContent = TEXT.apiUrlHint
+        + (promptOptimizerSettingsCache.allowed_api_urls.length
+            ? promptOptimizerSettingsCache.allowed_api_urls.join(", ")
+            : TEXT.apiUrlHintNone)
+        + TEXT.apiUrlHintEdit;
     const model = document.createElement("input");
     model.className = "h3-optimizer-settings-control";
     model.type = "text";
@@ -5415,6 +5452,7 @@ async function openPromptOptimizerSettings(node) {
         ...(imageTask ? [] : [makePromptOptimizerSettingsPair(TEXT.promptLanguage, promptLanguage, TEXT.promptGuide, promptGuide)]),
         makePromptOptimizerSettingsRow(TEXT.apiFormat, apiFormat),
         makePromptOptimizerSettingsRow(TEXT.apiUrl, apiUrl),
+        apiUrlHint,
         makePromptOptimizerSettingsRow(TEXT.apiKey, apiKey),
         makePromptOptimizerSettingsRow(TEXT.apiModel, model),
         readMediaLabel,
@@ -5472,7 +5510,7 @@ async function openPromptOptimizerSettings(node) {
                 read_media: readMedia.checked,
                 optimize_on_run: optimizeOnRun.checked,
                 unload_ollama_after_optimize: ollamaUnload.checked,
-            });
+            }, promptOptimizerSettingsCache.api_key_set && !apiKeyTouched);
             notifyPromptOptimizer(TEXT.settingsSaved, "success");
             close();
         } catch (saveError) {
@@ -5499,7 +5537,8 @@ function promptOptimizerConfigured(state) {
     return Boolean(
         state?.api_url?.trim()
         && state?.model?.trim()
-        && (state?.api_key?.trim() || !promptOptimizerApiKeyRequired(state?.api_format))
+        // Fork: `api_key_set`, never `api_key` - the server does not send the key back.
+        && (state?.api_key_set || !promptOptimizerApiKeyRequired(state?.api_format))
     );
 }
 
@@ -5558,7 +5597,7 @@ function selectedVideoSegmentDurationPlan(node, totalSeconds) {
 }
 
 async function requestPromptOptimization(payload, signal) {
-    const response = await api.fetchApi("/minimax_h3_easy/prompt_optimize", {
+    const response = await callPromptOptimizerRoute("/minimax_h3_easy/prompt_optimize", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // The backend owns optimizer timeouts; ComfyUI's 60s default is too short.
@@ -9035,6 +9074,7 @@ function install() {
       .h3-optimizer-settings-switch.is-on .h3-optimizer-settings-switch-thumb { background: #969ca5; }
       .h3-optimizer-settings-switch.is-on .h3-optimizer-settings-switch-thumb { transform: translateX(18px); }
       .h3-optimizer-settings-switch:focus-visible { outline: 2px solid var(--h3-settings-accent); outline-offset: 3px; border-radius: 12px; }
+      .h3-optimizer-settings-hint { min-width: 0; margin: -6px 0 2px; opacity: 0.65; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
       .h3-optimizer-settings-error { margin: -3px 20px 2px; color: #f28b82; font-size: 12px; line-height: 1.5; }
       .h3-optimizer-settings-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 0 20px 14px; }
       .h3-optimizer-settings-button {
