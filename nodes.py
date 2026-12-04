@@ -4956,8 +4956,10 @@ def _reference_conditioning(bundle, prompt, width, height, length, ref_image_siz
 class MiniMaxH3Easy:
     CATEGORY = "MiniMax H3 Easy"
     FUNCTION = "generate"
-    RETURN_TYPES = ("MODEL", "MINIMAX_H3_CONTEXT")
-    RETURN_NAMES = ("model", "h3_context")
+    # The label is last so the links of workflows saved with two outputs keep
+    # their slots.
+    RETURN_TYPES = ("MODEL", "MINIMAX_H3_CONTEXT", "STRING")
+    RETURN_NAMES = ("model", "h3_context", "prompt_tab_label")
     DESCRIPTION = "One MiniMax H3 node for text, image and reference video workflows."
 
     @classmethod
@@ -4993,6 +4995,9 @@ class MiniMaxH3Easy:
             "prompt_optimizer_resources": ("STRING", {"default": "", "hidden": True}),
             "prompt_optimizer_marker": ("STRING", {"default": "", "hidden": True}),
             "prompt_optimizer_prompt_connected": ("BOOLEAN", {"default": False, "hidden": True}),
+            # Transport-only: the open prompt tab's name, passed through to the
+            # `prompt_tab_label` output. Empty for a run without the editor.
+            "prompt_tab_label": ("STRING", {"default": "", "hidden": True}),
         }
         for index in range(1, MAX_MEDIA + 1):
             # Transport-only inputs used by the virtual multi-wire frontend.
@@ -5256,7 +5261,7 @@ class MiniMaxH3Easy:
             aspect_ratio=aspect_ratio,
             keyframe_sources=keyframe_sources,
         )
-        result = (model, context)
+        result = (model, context, str(kwargs.get("prompt_tab_label") or ""))
         if optimization.marker:
             return {
                 "ui": {

@@ -30,6 +30,7 @@ The whole project is two source files:
 ```
 MiniMaxH3EasyLoader ─┐
                      ├─→ MINIMAX_H3_BUNDLE → MiniMaxH3Easy ─→ MODEL ─→ (LoRA / patches / sampler)
+                     │                                    ├─→ STRING (prompt_tab_label)
 MiniMaxH3EasyModelAdapter ─┘                              └─→ MINIMAX_H3_CONTEXT → MiniMaxH3EasyOutput
                                                                  → CONDITIONING, LATENT, VAE, VAE, FLOAT
 ```
@@ -97,6 +98,17 @@ become the first tab, and the legacy properties are deleted so there is one sour
 otherwise; that choice drives `buildRuntimePrompt` **and** the `prompt` widget value
 (`syncPromptWidgetFromDocs`), so the widget always carries the prompt that would actually be generated
 even if the extension is disabled. Only the open tab is ever sent.
+
+`prompt_tab_label` (`installPromptTabLabelWidget`) is a hidden, frontend-only widget whose `value` is a
+getter for the open tab's label, so that name-based readers such as PromptPalette-F's Node Value
+Template (`%MiniMaxH3Easy.prompt_tab_label%`) can use it. It is `serialize: false` and stays the
+**last** widget (positional `widgets_values`). The server's hidden `prompt_tab_label` input is a
+transport input like the others (`isTransportInputName`, re-emitted by `graphToPrompt`) and `generate`
+passes it straight to the third output, `prompt_tab_label` — appended last so saved links keep their
+slots. It is a real input, so a rename re-runs the node; that is the price of not widening `IS_CHANGED`.
+Its getter reads the properties through `activePromptTabLabel`, never `promptTabs()`: a widget can
+be read before `onConfigure`, and migrating that early would create a tab list that shadows a legacy
+prompt document.
 
 Per-field state lives on the editor element rather than the node — `editor.__h3PromptField`,
 `editor.__h3History`, `editor.__h3RawNeedsSync` — so history, raw-view sync, and serialization need no

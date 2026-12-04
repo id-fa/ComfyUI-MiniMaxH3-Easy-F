@@ -20,6 +20,7 @@ const PROMPT_TABS_HEIGHT = 21;
 const PROMPT_FIELD_LABEL_HEIGHT = 14;
 const PROMPT_FIELD_MIN_HEIGHT = 44;
 const PROMPT_TAB_LABEL_LIMIT = 24;
+const PROMPT_TAB_LABEL_WIDGET = "prompt_tab_label";
 const PROMPT_TAB_LIMIT = 20;
 const PROMPT_OPTIMIZER_SETTINGS_ENDPOINT = "/minimax_h3_easy/prompt_optimizer_settings";
 const PROMPT_OPTIMIZER_EVENT = "minimax_h3_easy/prompt_optimized";
@@ -292,6 +293,7 @@ const TEXT = {
     outputAudioVae: "Audio VAE",
     outputFps: "FPS",
     outputContext: "H3 Context",
+    outputTabLabel: "Tab label",
     inputMedia: "Media",
     mediaBundle: ZH_BROWSER ? "\u5a92\u4f53\u5305" : "Media bundle",
     imageCount: ZH_BROWSER ? "\u56fe\u7247\u6570\u91cf" : "Image count",
@@ -814,7 +816,7 @@ function localizeNodeInstance(node) {
         if (input.name === "optimizer_clip") setLocalizedSlotLabel(input, TEXT.optimizerClip);
         if (input.name === "trigger_words") setLocalizedSlotLabel(input, TEXT.triggerWords);
     }
-    const outputLabels = { model: TEXT.outputModel, h3_context: TEXT.outputContext };
+    const outputLabels = { model: TEXT.outputModel, h3_context: TEXT.outputContext, prompt_tab_label: TEXT.outputTabLabel };
     for (const output of node.outputs || []) {
         const key = String(output.name || "").toLowerCase();
         if (outputLabels[key]) setLocalizedSlotLabel(output, outputLabels[key]);
@@ -2007,6 +2009,9 @@ function patchGraphToPrompt() {
             delete promptNode.inputs.media_fit_target;
             delete promptNode.inputs.media_fit;
             delete promptNode.inputs.media_align;
+            // The hidden widget is not serialized; the label is sent here so the
+            // node can hand it out on its `prompt_tab_label` output.
+            promptNode.inputs[PROMPT_TAB_LABEL_WIDGET] = activePromptTabLabel(node);
             if (node.__h3Editor) syncPromptFromEditor(node, false);
             const runtimeLinks = mediaBridgeLink
                 ? []
@@ -2741,6 +2746,58 @@ function setActivePromptTabIndex(node, index) {
 function activePromptTab(node) {
     const tabs = promptTabs(node);
     return tabs[activePromptTabIndex(node)] || null;
+}
+
+/**
+ * The open tab's label, read straight from the properties. Unlike
+ * `promptTabs()` this never migrates: the hidden widget below can be read
+ * before `onConfigure` has delivered a legacy prompt document, and a tab list
+ * created that early would shadow it.
+ */
+function activePromptTabLabel(node) {
+    const tabs = node?.properties?.[PROMPT_TABS_PROP];
+    if (!Array.isArray(tabs) || !tabs.length) return defaultPromptTabLabel(0);
+    const stored = Number(node.properties[PROMPT_TAB_INDEX_PROP]);
+    const index = Number.isFinite(stored) ? Math.min(tabs.length - 1, Math.max(0, Math.floor(stored))) : 0;
+    return String(tabs[index]?.label || "").trim() || defaultPromptTabLabel(index);
+}
+
+/**
+ * A hidden, read-only `prompt_tab_label` widget whose value is the open tab's
+ * label. Nothing here uses it: it exists so that tools which read other nodes'
+ * widgets by name (ComfyUI's `%Node.widget%` text replacement, PromptPalette-F's
+ * Node Value Template) can put the tab name into a filename.
+ *
+ * The widget itself is frontend only: the server's hidden input of the same
+ * name is pruned as a transport input and `graphToPrompt` sends the label for
+ * the `prompt_tab_label` output. It is never serialized and stays the last
+ * widget so `widgets_values` keeps its positions, and the value is a getter so
+ * there is nothing to keep in sync.
+ */
+function installPromptTabLabelWidget(node) {
+    if (!node || typeof node.addWidget !== "function") return;
+    if (getWidget(node, PROMPT_TAB_LABEL_WIDGET)) return;
+    const size = Array.isArray(node.size) ? [...node.size] : null;
+    let widget = null;
+    try {
+        widget = node.addWidget("text", PROMPT_TAB_LABEL_WIDGET, "", null, { serialize: false });
+    } catch { /* Without it the node works as before. */ }
+    if (!widget) return;
+    widget.serialize = false;
+    setWidgetOption(widget, "serialize", false);
+    try {
+        Object.defineProperty(widget, "value", {
+            configurable: true,
+            enumerable: true,
+            get: () => activePromptTabLabel(node),
+            set: () => {},
+        });
+    } catch { /* A frontend that seals its widgets keeps the empty string. */ }
+    hideConditionalWidget(widget);
+    // addWidget grows the node for a row that is never drawn.
+    if (size) setNodeSizeExact(node, size);
+    refreshVueNodeWidgets(node);
+    node._widgetSlotsDirty = true;
 }
 
 function promptDocForField(node, field) {
@@ -6352,7 +6409,8 @@ function isTransportInputName(name) {
         || value === "prompt_needs_optimization"
         || value === "prompt_optimizer_resources"
         || value === "prompt_optimizer_marker"
-        || value === "prompt_optimizer_prompt_connected";
+        || value === "prompt_optimizer_prompt_connected"
+        || value === PROMPT_TAB_LABEL_WIDGET;
 }
 
 function removeInputSlot(node, index) {
@@ -6663,6 +6721,7 @@ function installNode(nodeType, nodeData) {
         normalizeLinks(this);
         localizeNodeInstance(this);
         bindPromptOptimizerWidgetCallbacks(this);
+        installPromptTabLabelWidget(this);
         syncModeWidgets(this);
         patchCanvas();
         installQuickCreateCapture(app.canvas);
@@ -6756,6 +6815,7 @@ function installNode(nodeType, nodeData) {
         normalizeLinks(this);
         localizeNodeInstance(this);
         bindPromptOptimizerWidgetCallbacks(this);
+        installPromptTabLabelWidget(this);
         // A workflow-tab activation is a restore operation. Its serialized or
         // previously stable size is already authoritative, so reapplying the
         // same widget visibility must not add/subtract rows again.
@@ -6792,6 +6852,7 @@ function installNode(nodeType, nodeData) {
         normalizeLinks(this);
         localizeNodeInstance(this);
         bindPromptOptimizerWidgetCallbacks(this);
+        installPromptTabLabelWidget(this);
         syncModeWidgets(this, { adjustHeight: false });
         renderEditorFromNode(this);
         resetPromptHistory(this);

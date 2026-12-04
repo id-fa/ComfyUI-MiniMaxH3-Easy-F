@@ -169,6 +169,17 @@ one control, on `✦`.
 - Tabs are disabled while an optimization request is running.
 - Labels follow the existing localization: English, or Chinese in a Chinese
   browser.
+- The open tab's name is readable from other nodes as a hidden widget,
+  `prompt_tab_label`. It is there for tools that look widgets up by name —
+  for example `%MiniMaxH3Easy.prompt_tab_label%` in
+  [ComfyUI-PromptPalette-F](https://github.com/id-fa/ComfyUI-PromptPalette-F)'s
+  *Node Value Template* — so a filename can carry the tab it was generated
+  from. It is read-only and is not saved with the workflow.
+- The same name is also a third node output, `prompt_tab_label` (`STRING`,
+  after `model` and `h3_context`), carrying the tab that was open when the
+  workflow was queued. It is empty for an API run made without the editor.
+  Because the name is part of what the node receives, renaming the open tab
+  counts as a change and the node runs again on the next queue.
 
 ### Compatibility
 
