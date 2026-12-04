@@ -5,14 +5,15 @@ This is a fork of [`ComfyUI-MiniMaxH3-Easy`](https://github.com/nkxx188/ComfyUI-
 [`README.md`](README.md) and [`README_CN.md`](README_CN.md) are kept identical to
 upstream. Everything this fork adds or changes is documented here.
 
-This branch is the fork rebuilt on **upstream 1.4.1**. The fork's features are
-being ported onto it one at a time, and only what is listed below is present.
-The earlier line of the fork (`1.0.13-modN`, branch `feature`) has more features
-but none of upstream's since 1.0.13; workflows saved with it are **not**
-compatible with this branch.
+This branch is the fork rebuilt on **upstream 1.4.1**, with the fork's features
+ported onto it. The earlier line of the fork (`1.0.13-modN`, branch `feature`)
+has none of upstream's features since 1.0.13; workflows saved with it are **not**
+compatible with this branch. One feature of that line was dropped on purpose:
+the `optimizer_clip` node input (see *Prompt optimization with a ComfyUI text
+encoder*).
 
 Fork code lives in its own files (`optimizer_guard.py`, `optimizer_backends.py`,
-`web/minimax_h3_easy_f_*.js`) and is hooked into upstream's files through
+`conditioning_extras.py`, `nodes_fork.py`, `web/minimax_h3_easy_f_*.js`) and is hooked into upstream's files through
 short calls marked `Fork:`, so that later upstream releases can be merged.
 
 ---
@@ -535,3 +536,80 @@ Selected Video Context and H3 Image.
 `padded_reference_size`), used by `_empty_image_conditioning`,
 `_reference_conditioning` and the second-pass node in `nodes.py`;
 `web/minimax_h3_easy_f_fit.js`. **Restart ComfyUI and hard refresh.**
+
+---
+
+## Prompt tabs: Source and Optimized
+
+The main node's prompt editor has a strip along its top:
+
+```
+[ Tab 1 ] [ ◀ Tab 2 ▶ × ] [ + ]            [ Source | Optimized ● ] [ ⟳ ]
+┌──────────────────────────────────────────────────────────────────────┐
+│ the prompt that is shown                                             │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+Each **tab** is a prompt of its own, so several ideas live in one node and are
+switched with a click. Each tab holds two prompts:
+
+- **Source** - the prompt you write.
+- **Optimized** - what the optimizer made of it, editable by hand. A dot marks
+  it while it holds something.
+
+**Whichever of the two is shown is the one that is generated from.** There is no
+hidden choice: with Source shown the run uses Source, with Optimized shown it
+uses Optimized.
+
+### What optimization does to them
+
+- **✦** always optimizes the tab's **Source** prompt and writes the result to
+  **Optimized**, switching the editor to it. Pressing ✦ again with Optimized
+  open starts from Source again, not from the previous result. Source is never
+  overwritten by an optimization.
+- **Optimize when workflow runs** (the setting) optimizes the prompt that is
+  shown: with Source shown the run optimizes it and the result lands in
+  Optimized; with Optimized shown the prompt is used as it stands and is not
+  optimized again.
+- **⟳ Force optimize on run** (per node, on the strip) makes every run optimize
+  again from **Source** and overwrite Optimized, whichever field is shown and
+  whatever the setting says. It is the way to get a fresh variation per queue.
+  A prompt wired in from another node is never optimized, forced or not.
+- Undo does not reach back across an optimization: one history cannot span two
+  prompts, and the text it would restore is still in Source.
+
+### Tabs
+
+Click a tab to open it; it reopens on the field it was left on. **+** adds one
+(up to 12), **×** deletes the open one (asking first when it holds text), **◀ ▶**
+move it, and a **double-click on the name** renames it.
+
+### The tab's name as an output
+
+The node has a third output, **prompt_tab_label**, carrying the open tab's name,
+and a hidden widget of the same name for tools that read other nodes' widgets by
+name (ComfyUI's `%MiniMaxH3Easy.prompt_tab_label%` text replacement,
+PromptPalette-F's Node Value Template) - to put the tab name into a filename,
+for one. Renaming a tab re-runs the node, since the name is an input.
+
+### Compared with upstream, and with the older fork line
+
+Upstream has one prompt per node, and an optimization overwrites it; it keeps
+the previous text only in memory, until the page is reloaded. Workflows saved by
+upstream open as one tab with their prompt as Source.
+
+The older line of this fork (`1.0.13-modN`) showed the two fields stacked and
+generated from Optimized whenever it held text. Here they share one editor and
+the toggle decides, which is what makes the feature a layer over upstream's
+editor instead of a rewrite of it. Its saved workflows are not converted.
+
+Tabs are on the main node only. Context Segments, Selected Video Context and H3
+Image keep upstream's editor.
+
+### Scope
+
+`web/minimax_h3_easy_f_tabs.js`, called from `renderEditorFromNode`,
+`setPromptFromOptimizedText`, `optimizePromptFromEditor`, the `graphToPrompt`
+patch and `onSerialize` in `web/minimax_h3_easy_ui.js`;
+`_optimize_prompt_on_run(force=...)`, `IS_CHANGED` and the third output of
+`MiniMaxH3Easy` in `nodes.py`. **Restart ComfyUI and hard refresh.**

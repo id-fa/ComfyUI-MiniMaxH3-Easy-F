@@ -5,8 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 A fork (`id-fa/ComfyUI-MiniMaxH3-Easy-F`) of the ComfyUI custom-node pack
-`nkxx188/ComfyUI-MiniMaxH3-Easy`. Branch `feature-1.4` is the fork **rebuilt on upstream 1.4.1**; the
-fork's features are being ported onto it one at a time. Remote `upstream` is the original repository.
+`nkxx188/ComfyUI-MiniMaxH3-Easy`. Branch `feature-1.4` is the fork **rebuilt on upstream 1.4.1**, with
+the fork's features ported onto it. Remote `upstream` is the original repository.
 
 The older line of the fork is branch `feature` (`1.0.13-modN`, upstream 1.0.13 plus ~5500 lines inside
 upstream's two files). It could no longer be merged with upstream, which is why this branch exists. It
@@ -218,6 +218,50 @@ Both hook into `MiniMaxH3Easy.generate` only - not the Selected Video Context su
   at another resolution. Upstream's segment code reads `.image` from those sources with its own centre
   crop and ignores them.
 
+## Prompt tabs (`web/minimax_h3_easy_f_tabs.js`)
+
+Upstream's editor edits one document, `node.properties["minimax_h3_prompt_reference_doc"]`, and
+rendering, mentions, undo, the optimizer and `buildRuntimePrompt` all read that property. The tabs
+are a layer that swaps documents in and out underneath it; the editor itself is untouched.
+
+```
+node.properties["minimax_h3_prompt_tabs"] = { index, force, tabs: [{ label, field, source, optimized, optimizedMarker }] }
+```
+
+- **The live document is the truth for the shown slot** (`tabs[index][field]`). The copy inside `tabs`
+  is stale until `commit()`, which runs before every switch, in `serializePromptTabs` (from
+  `onSerialize`) and in `applyPromptTabsToPrompt`. Read a slot through `slotDoc()`, never directly -
+  reading `tab.optimized` for the open tab is the bug waiting here.
+- **What is shown is what runs.** `feature` sent "Optimized if it holds text, else Source" from two
+  stacked editors; this branch has one editor and a toggle, and queues the live document. Do not
+  reintroduce a hidden effective prompt: it would need `buildRuntimePrompt` to read something other
+  than what the user is looking at.
+- An optimizer result always lands in the Optimized slot: `beforeOptimizedPromptWrite` is the first
+  line of upstream's `setPromptFromOptimizedText` (both `✦` and the `auto_optimized_prompt` ui
+  payload go through it) - it commits whatever is shown and flips the field, so Source survives.
+  `afterOptimizedPromptWrite` resets the undo stack, which cannot span two documents.
+- `✦` with Optimized open optimizes Source: `optimizerSourceText` renders the Source slot through
+  upstream's `promptTextForOptimizer` by swapping it in for the call (`withDoc`).
+- In the `graphToPrompt` patch, `applyPromptTabsToPrompt` sets upstream's
+  `prompt_optimizer_prompt_connected` to true while a non-empty Optimized is shown - that flag is
+  what makes `_optimize_prompt_on_run` leave the prompt alone, whatever its name says - and for
+  "force" sends the Source document as `prompt` plus `prompt_optimizer_force`.
+  `_optimize_prompt_on_run(force=True)` then ignores the `optimize_on_run` setting and the marker,
+  but still not an externally connected prompt.
+- The optimization marker (`minimax_h3_auto_prompt_marker`) belongs to an Optimized slot. `commit`
+  stores it as `optimizedMarker`, `load` restores or deletes it.
+- **Main node only** (`promptTabsEnabledFor`): the other three editor nodes are laid out around a
+  shorter editor with no room for the strip (tried, looked broken), and force / the label output are
+  the main node's. Every export of the tabs module is a no-op for them. The strip is absolutely
+  positioned over the editor's top padding, and `getMinHeight` grows by `PROMPT_TABS_STRIP_HEIGHT`.
+- `prompt_tab_label`: a hidden server input passed straight to the node's third output (appended last
+  so saved links keep their slots; the Selected Video subclass declares its own `RETURN_TYPES`), and a
+  frontend-only widget whose `value` is a getter, for name-based readers. `activePromptTabLabel` reads
+  the property without creating it, because a widget can be read before `onConfigure`.
+- `MiniMaxH3EasySelectedVideoContext.INPUT_TYPES` builds on `super()`, so the fork's main-node-only
+  inputs are filtered out there (`conditioning_extras.is_main_node_only_input`). A new fork input on
+  the main node needs adding to that function, or it appears on that node as a dead socket.
+
 ## Testing the frontend
 
 `web/*.js` can be exercised in a real browser without touching the user's install: start a second
@@ -230,23 +274,18 @@ loads late and replaces it. That instance writes its own `prompt_optimizer.json`
 
 ## Porting status
 
-Done: route access, destination allowlist, API key handling; the `gguf` and `clip` backends, thinking
-suppression and output cleanup, the two HTTP retries, `http_timeout`, cancel, `⏏`,
-`remote_unload_after`, reference videos as sampled stills (`video_sample`), `@` mentions through a
-Media Bridge, the Media Switch node, LoRA trigger words, and per-image padding. The 1 MP image cap is
-applied for the text encoder only; upstream's own downscale (`_optimizer_image_upload_bytes`) covers
-the rest.
+Complete. Everything `feature` had is here in some form, except:
 
-**Dropped on purpose (user's decision, 2026-12-05):** the `optimizer_clip` node input. Only the
-`clip_model` file variant of the `clip` format was ported. Do not bring the wired input back.
+- **the `optimizer_clip` node input** - dropped on purpose (user's decision, 2026-12-05); only the
+  `clip_model` file variant of the `clip` format exists. Do not bring it back.
+- **the two stacked prompt fields** - replaced by one editor with a Source / Optimized toggle (see
+  *Prompt tabs*).
+- **padding as node widgets** - replaced by the toolbar popover.
+- `_has_role` additions - upstream already had them.
 
-Still on `feature` only, in the order planned:
-1. Prompt tabs (Source / Optimized fields), and with them **Force optimize on run**: it sends the
-   *Source* field so a run never optimizes its own previous output, and without the Source / Optimized
-   pair there is nothing to send. (`_has_role` needed nothing: upstream already has it.)
-   Prompt tabs: Upstream rewrote the editor and added language modes, so
-   this is a redesign against the new editor rather than a transplant. Port the tab strip CSS from the
-   tip of `feature`, where the tab labels were enlarged at the user's request (9px was too small).
+`feature` stays as the reference for why the optimizer backends are written the way they are
+(`git show feature:CLAUDE.md`). Its tab strip was restyled there at the user's request (labels 9px ->
+11px); this branch's strip starts from that size.
 
 ## Conventions
 

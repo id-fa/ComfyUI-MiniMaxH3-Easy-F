@@ -1960,11 +1960,15 @@ def _optimize_prompt_on_run(
     segment_spec: tuple[int, str] | None = None,
     context_optimizer_mode: str = CONTEXT_PROMPT_OPTIMIZER_WHOLE,
     context_optimizer_concurrency: int = CONTEXT_PROMPT_OPTIMIZER_DEFAULT_CONCURRENCY,
+    force: bool = False,
 ) -> _RuntimePromptOptimization:
+    # Fork: `force` is the node's "force optimize on run". The editor then sends
+    # the Source prompt, and this optimizes it whatever the `optimize_on_run`
+    # setting and the marker say.
     source_prompt = str(prompt or "")
     settings = _read_prompt_optimizer_config()
     scene_guide = _configured_prompt_scene_guide(settings, scene_guide)
-    if not bool(settings.get("optimize_on_run")) or not source_prompt.strip() or bool(prompt_connected):
+    if not (bool(settings.get("optimize_on_run")) or force) or not source_prompt.strip() or bool(prompt_connected):
         return _RuntimePromptOptimization(source_prompt)
 
     api_url = str(settings.get("api_url") or "").strip()
@@ -2008,7 +2012,8 @@ def _optimize_prompt_on_run(
         request_prompt = _runtime_optimizer_prompt(source_prompt, resources, items)
         marker = _runtime_optimizer_marker(marker_payload)
         if (
-            int(marker.get("version") or 0) == PROMPT_OPTIMIZER_MARKER_VERSION
+            not force
+            and int(marker.get("version") or 0) == PROMPT_OPTIMIZER_MARKER_VERSION
             and str(marker.get("prompt_sha256") or "") == _optimizer_sha256(request_prompt)
             and str(marker.get("context_sha256") or "") == context_hash
         ):
@@ -4935,8 +4940,10 @@ def _validate_context_media_library(items: list[_MediaInput]) -> None:
 class MiniMaxH3Easy:
     CATEGORY = "MiniMax H3 Easy"
     FUNCTION = "generate"
-    RETURN_TYPES = ("MODEL", "MINIMAX_H3_CONTEXT")
-    RETURN_NAMES = ("model", "h3_context")
+    # Fork: a third output, the open prompt tab's label, appended last so the
+    # first two keep their slots. The subclass below declares its own outputs.
+    RETURN_TYPES = ("MODEL", "MINIMAX_H3_CONTEXT", "STRING")
+    RETURN_NAMES = ("model", "h3_context", "prompt_tab_label")
     DESCRIPTION = "One MiniMax H3 node for text, image, reference-video, and digital-human workflows."
 
     @classmethod
@@ -4948,6 +4955,11 @@ class MiniMaxH3Easy:
             "prompt_optimizer_prompt_connected": ("BOOLEAN", {"default": False, "hidden": True}),
             # Fork: socket-only LoRA trigger words, see conditioning_extras.py.
             "trigger_words": ("STRING", {"forceInput": True}),
+            # Fork: transport-only, from the prompt tabs. `prompt_optimizer_force`
+            # is the tab strip's toggle; `prompt_tab_label` is passed straight
+            # to the third output.
+            "prompt_optimizer_force": ("BOOLEAN", {"default": False, "hidden": True}),
+            "prompt_tab_label": ("STRING", {"default": "", "hidden": True}),
         }
         for index in range(1, MAX_MEDIA + 1):
             # Fork: per-image padding, transported like the media links are.
@@ -5008,7 +5020,8 @@ class MiniMaxH3Easy:
 
     @classmethod
     def IS_CHANGED(cls, **kwargs):
-        if bool(_read_prompt_optimizer_config().get("optimize_on_run")):
+        # Fork: a forced optimization is a fresh one per queue as well.
+        if bool(_read_prompt_optimizer_config().get("optimize_on_run")) or bool(kwargs.get("prompt_optimizer_force")):
             return float("nan")
         return False
 
@@ -5055,6 +5068,7 @@ class MiniMaxH3Easy:
             kwargs.get("prompt_optimizer_resources"),
             kwargs.get("prompt_optimizer_marker"),
             bool(kwargs.get("prompt_optimizer_prompt_connected", False)),
+            force=bool(kwargs.get("prompt_optimizer_force", False)),
         )
         prompt = optimization.prompt
         # Fork: trigger words go in after the optimizer and are never reported
@@ -5104,7 +5118,7 @@ class MiniMaxH3Easy:
             keyframe_sources=keyframe_sources,
             source_audio=source_audio if mode == MODE_DIGITAL_HUMAN else None,
         )
-        result = (model, context)
+        result = (model, context, str(kwargs.get("prompt_tab_label") or ""))
         if optimization.marker:
             return {
                 "ui": {
@@ -5138,6 +5152,12 @@ class MiniMaxH3EasySelectedVideoContext(MiniMaxH3Easy):
     @classmethod
     def INPUT_TYPES(cls):
         base = super().INPUT_TYPES()
+        # Fork: trigger words, padding and the tab transports belong to the
+        # main node's `generate`; this node's own does not read them.
+        base["optional"] = {
+            name: spec for name, spec in (base.get("optional") or {}).items()
+            if not conditioning_extras.is_main_node_only_input(name)
+        }
         base_required = dict(base.get("required") or {})
         selected = {
             "h3_bundle": base_required.pop("h3_bundle"),

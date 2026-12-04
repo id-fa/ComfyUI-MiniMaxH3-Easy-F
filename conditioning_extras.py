@@ -180,3 +180,17 @@ def keyframe_fits(items, role_is_last: bool, media_fits: Mapping[int, tuple[str,
     if len(fits) == 1:
         return (MEDIA_FIT_DEFAULT, fits[0]) if role_is_last else (fits[0], MEDIA_FIT_DEFAULT)
     return (fits[1], fits[0]) if role_is_last else (fits[0], fits[1])
+
+
+def is_main_node_only_input(name: str) -> bool:
+    """Whether an optional input is one the fork added to the main node alone.
+
+    The Selected Video Context node builds its inputs from the main node's and
+    has its own `generate`, which reads none of these; without this filter it
+    would show a trigger-words socket that does nothing.
+    """
+    name = str(name or "")
+    return name in ("trigger_words", "prompt_optimizer_force", "prompt_tab_label") or bool(
+        re.fullmatch(r"media_(?:fit|align)_\d+", name)
+    )
+

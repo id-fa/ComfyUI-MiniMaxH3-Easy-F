@@ -28,6 +28,18 @@ import {
     makeMediaFitButton,
     syncMediaFitButton,
 } from "./minimax_h3_easy_f_fit.js";
+import {
+    afterOptimizedPromptWrite,
+    applyPromptTabsToPrompt,
+    beforeOptimizedPromptWrite,
+    configureForkPromptTabs,
+    PROMPT_TABS_STRIP_HEIGHT,
+    installPromptTabLabelWidget,
+    isPromptTabsTransportInputName,
+    optimizerSourceText,
+    serializePromptTabs,
+    syncPromptTabStrip,
+} from "./minimax_h3_easy_f_tabs.js";
 
 // Fork: minimax_h3_easy_f_media.js resolves what is behind a Media Bridge or a
 // Media Switch, and needs these from this file (function declarations, so they
@@ -45,6 +57,29 @@ configureForkMedia({
     requestMentionPreviewRefresh,
     setLocalizedSlotLabel,
 });
+// Fork: prompt tabs (minimax_h3_easy_f_tabs.js) swap documents in and out
+// under the editor, so they need its entry points. `supportsForce` is also
+// "has the main node's server inputs".
+configureForkPromptTabs({
+    DOC_PROP: "minimax_h3_prompt_reference_doc",
+    MARKER_PROP: "minimax_h3_auto_prompt_marker",
+    getWidget,
+    renderEditorFromNode,
+    syncPromptFromEditor,
+    resetPromptHistory,
+    promptTextForOptimizer,
+    closeMentionMenu,
+    promptInputIsConnected,
+    hideConditionalWidget,
+    setNodeSizeExact,
+    setWidgetOption,
+    refreshVueNodeWidgets,
+    supportsForce: promptTabsEnabledFor,
+});
+// Fork: the main node, as opposed to the other three that share this editor.
+function promptTabsEnabledFor(node) {
+    return isTarget(node) && !isImageNode(node) && !isContextSegmentsNode(node) && !isSelectedVideoContextNode(node);
+}
 // Fork: per-image padding (minimax_h3_easy_f_fit.js). The server reads it for
 // the main node only.
 configureForkMediaFit({
@@ -52,8 +87,7 @@ configureForkMediaFit({
     mediaLoaderMentionOptions,
     sourceFilename,
     truncateMentionLabel,
-    supportsMediaFit: (node) => isTarget(node) && !isImageNode(node)
-        && !isContextSegmentsNode(node) && !isSelectedVideoContextNode(node),
+    supportsMediaFit: promptTabsEnabledFor,
 });
 
 const NODE_CLASS = "MiniMaxH3Easy";
@@ -2935,6 +2969,8 @@ function patchGraphToPrompt() {
                 promptNode.inputs.prompt_optimizer_resources = JSON.stringify(promptOptimizerResources(node));
                 promptNode.inputs.prompt_optimizer_marker = JSON.stringify(node.properties?.[PROMPT_AUTO_MARKER_PROP] || {});
                 promptNode.inputs.prompt_optimizer_prompt_connected = hasPromptConnection;
+                // Fork: an Optimized prompt that is shown is used as it stands.
+                applyPromptTabsToPrompt(promptNode, node, hasPromptConnection, () => buildRuntimePrompt(node, promptLinks));
                 continue;
             }
             promptNode.inputs.mode = canonicalOption("mode", getWidgetValue(node, "mode", MODE_IMAGE));
@@ -2966,6 +3002,9 @@ function patchGraphToPrompt() {
             promptNode.inputs.prompt_optimizer_resources = JSON.stringify(promptOptimizerResources(node));
             promptNode.inputs.prompt_optimizer_marker = JSON.stringify(node.properties?.[PROMPT_AUTO_MARKER_PROP] || {});
             promptNode.inputs.prompt_optimizer_prompt_connected = hasPromptConnection;
+            // Fork: an Optimized prompt that is shown is used as it stands;
+            // "force optimize on run" sends the Source prompt instead.
+            applyPromptTabsToPrompt(promptNode, node, hasPromptConnection, () => buildRuntimePrompt(node, promptLinks));
             if (!isSelectedVideoContextNode(node)) {
                 promptNode.inputs.fps = Number(getWidgetValue(node, "fps", 24));
             }
@@ -3958,6 +3997,8 @@ function appendTextWithBreaks(container, value) {
 function renderEditorFromNode(node, force = false) {
     const editor = node?.__h3Editor;
     const widget = getWidget(node, "prompt");
+    // Fork: the tab strip above the editor (redrawn only when it changed).
+    syncPromptTabStrip(node);
     if (!editor || !widget || (document.activeElement === editor && !force)) return;
     const doc = node.properties?.[PROMPT_DOC_PROP];
     editor.textContent = "";
@@ -5910,6 +5951,9 @@ function clearAutomaticPromptMarker(node) {
 
 function setPromptFromOptimizedText(node, value, { preserveAutoMarker = false, notifyGraphChange = true } = {}) {
     const text = String(value || "").replace(/^```(?:text)?\s*/i, "").replace(/\s*```$/, "").trim();
+    // Fork: the result goes to the open tab's Optimized field; what is shown
+    // now (the Source prompt, usually) is saved first and survives.
+    beforeOptimizedPromptWrite(node);
     const doc = { version: 1, text, parts: promptPartsFromText(node, text) };
     const widget = getWidget(node, "prompt");
     node.properties ||= {};
@@ -5923,6 +5967,8 @@ function setPromptFromOptimizedText(node, value, { preserveAutoMarker = false, n
     renderEditorFromNode(node, true);
     syncPromptFromEditor(node, false);
     pushPromptHistory(node);
+    // Fork: undo must not reach back across the field switch.
+    afterOptimizedPromptWrite(node);
     node.setDirtyCanvas?.(true, true);
     app.graph?.setDirtyCanvas?.(true, true);
     if (notifyGraphChange) app.graph?.change?.();
@@ -5980,9 +6026,13 @@ async function optimizePromptFromEditor(node) {
         return;
     }
     const currentPrompt = promptTextForOptimizer(node);
-    const sourcePrompt = node.__h3OptimizerLastResult === currentPrompt && node.__h3OptimizerSourcePrompt != null
-        ? node.__h3OptimizerSourcePrompt
-        : currentPrompt;
+    // Fork: with the Optimized field open, optimizing again starts from the
+    // tab's Source prompt rather than from the previous result.
+    const sourcePrompt = optimizerSourceText(node) ?? (
+        node.__h3OptimizerLastResult === currentPrompt && node.__h3OptimizerSourcePrompt != null
+            ? node.__h3OptimizerSourcePrompt
+            : currentPrompt
+    );
     if (!sourcePrompt.trim()) return;
     const resources = promptOptimizerResources(node);
     const mediaCounts = { image: 0, video: 0, audio: 0 };
@@ -6930,7 +6980,8 @@ function ensurePromptEditor(node) {
         },
         margin: 10,
         serialize: false,
-        getMinHeight: () => 50,
+        // Fork: plus the tab strip, on the main node, which is the one that has it.
+        getMinHeight: () => 50 + (promptTabsEnabledFor(node) ? PROMPT_TABS_STRIP_HEIGHT : 0),
         afterResize: () => {
             applyNativeEditorTheme(wrap);
             node._widgetSlotsDirty = true;
@@ -6949,6 +7000,8 @@ function ensurePromptEditor(node) {
         return;
     }
     node.__h3DomWidget = domWidget;
+    // Fork: the open tab's label as a hidden widget, for name-based readers.
+    installPromptTabLabelWidget(node);
     domWidget.serialize = false;
     setWidgetOption(domWidget, "serialize", false);
     setWidgetOption(domWidget, "canvasOnly", false);
@@ -7029,7 +7082,9 @@ function isTransportInputName(name) {
         || value === "prompt_optimizer_marker"
         || value === "prompt_optimizer_prompt_connected"
         // Fork: the hidden `media_fit_N` / `media_align_N` pairs.
-        || isMediaFitTransportInputName(value);
+        || isMediaFitTransportInputName(value)
+        // Fork: `prompt_optimizer_force` and `prompt_tab_label`.
+        || isPromptTabsTransportInputName(value);
 }
 
 function removeInputSlot(node, index) {
@@ -7696,6 +7751,8 @@ function installNode(nodeType, nodeData) {
     nodeType.prototype.onSerialize = function onSerializeH3Easy(info) {
         if (this.__h3Editor) syncPromptFromEditor(this, false);
         const result = originalSerialize?.apply(this, arguments);
+        // Fork: the tab that is open is only written back to its slot here.
+        serializePromptTabs(this, info);
         if (info && this.properties?.[PROMPT_DOC_PROP]) {
             info.properties ||= {};
             // Saved workflow data must not contain reactive Vue proxies.
