@@ -216,6 +216,73 @@ in `web/minimax_h3_easy_f_optimizer.js`. **Restart ComfyUI and hard refresh.**
 
 ---
 
+## Prompt optimization with a ComfyUI text encoder
+
+**Prompt optimization settings → API format** gains a second local choice:
+
+> **Text encoder (local)**
+
+It uses a text encoder in ComfyUI's own `.safetensors` format as the LLM, through
+the same `tokenize` → `generate` → `decode` calls as ComfyUI's built-in Generate
+Text node. No API and no extra Python package is involved. Like the GGUF format
+it works wherever upstream optimizes.
+
+### Models
+
+**Text encoder** lists every `.safetensors` / `.sft` under two model
+categories, including the folders `extra_model_paths.yaml` maps to them:
+
+- `text_encoders` — ComfyUI's own category. A yaml key of `clip` is its older
+  name and lands in the same list.
+- `prompt_expansion` — where some installs (StabilityMatrix among them) keep
+  LLM-style encoders.
+
+It has to be an LLM-based encoder (Qwen3-VL, Qwen3.5, Gemma). A CLIP or T5 is
+refused when it is loaded, with a message that says so. The file is loaded
+without a `clip_type`: a type selects an image model's conditioning variant of
+the encoder, and the untyped wrapper is the one built to generate. That also
+means it is loaded separately from the encoder a workflow uses for H3, even when
+both are the same file.
+
+### Settings
+
+- **Text encoder** — the file to load.
+- **Max generated tokens** — shared with the GGUF format.
+- **Unload the model after use** — frees the encoder as soon as the prompt comes
+  back. A stopped run frees it regardless. **⏏** frees it on demand.
+
+### Connected media
+
+With **Read connected media** on, each attached image is described by the
+encoder in a pass of its own, and the prompt is then written from those
+descriptions as text. A text encoder has a single slot per modality, so sending
+a whole reference set at once is lossy; one image per pass avoids that. Images
+are shrunk to 1 MP first. Videos and audio are not shown to it (see *Limits*
+under the GGUF format).
+
+### Notes
+
+- From the editor the run is **refused while a workflow is executing**: ComfyUI's
+  model management has no lock, and loading a model next to the executor races
+  over the same VRAM bookkeeping. During **Optimize when workflow runs** the
+  caller is the executor itself, so there is nothing to refuse.
+- Stopping from the editor goes through ComfyUI's interrupt flag, which the
+  encoder's next operation checks. A stale flag left by a Cancel pressed with
+  nothing running is cleared before the run starts.
+
+The older line of this fork also took an encoder wired to an `optimizer_clip`
+input on the node. That input was **not carried over**: the file setting covers
+the editor and the workflow run alike, and the wired variant needed its own path
+through the node.
+
+### Scope
+
+`optimizer_backends.py` (`_optimizer_clip_*`, `OPTIMIZER_CLIP_CATEGORIES`, the
+`clip_models` route); `web/minimax_h3_easy_f_optimizer.js`. **Restart ComfyUI
+and hard refresh.**
+
+---
+
 ## API formats: reasoning, retries, timeout
 
 The request upstream sends to an API is now made by the fork
@@ -251,9 +318,9 @@ The request upstream sends to an API is now made by the fork
 The prompt editor's toolbar carries an **⏏** button next to **✦**. It hands back
 whatever VRAM the configured optimizer backend is holding:
 
-- **GGUF** — frees this process's cached model. Refused with a message while an
-  optimization is running: closing a model llama-cpp is still generating with
-  takes the process down.
+- **GGUF / Text encoder** — frees the model this process loaded. Refused with a
+  message while an optimization is running: closing a model llama-cpp is still
+  generating with takes the process down.
 - **OpenAI-compatible / OpenAI Responses** — asks the server to drop the
   configured model. Which request that is, is worked out from the server itself:
   LM Studio answers `/api/v1/models`, Ollama answers `/api/ps`, and neither has
@@ -287,6 +354,8 @@ Upstream's stop button in the status strip only aborts the browser's request.
 It now also tells the server (`POST /minimax_h3_easy/prompt_optimize_cancel`
 with the run's id):
 
+- **Text encoder** — stopped through ComfyUI's interrupt, and the encoder is
+  unloaded.
 - **GGUF** — generation stops between tokens and the model is unloaded, so the
   VRAM comes back. Loading the model and evaluating the prompt cannot be
   interrupted; a stop pressed then takes effect at the first token.

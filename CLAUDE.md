@@ -130,6 +130,18 @@ mid-run. Read that before changing any of it. What is specific to this branch:
   upstream runs segments in a thread pool (execution) or as parallel requests (editor).
 - The local answer length is the `local_max_length` setting; upstream's `max_output_tokens` is only
   for the API formats.
+- **`clip` is the `clip_model` file only**, and always two-stage: `_optimizer_clip_part_descriptions`
+  describes each attached image, then `_optimizer_clip_generate` writes the prompt from text.
+  `_optimizer_clip_json` behaves differently by caller, told apart by the request id: an editor
+  request refuses to start next to a running workflow, clears a stale interrupt flag, installs the
+  progress-bar cancel hook and turns `InterruptProcessingException` (a `BaseException`) into a
+  cancel or an error; during execution none of that applies and the interrupt is re-raised for
+  ComfyUI. `_optimizer_clip_after_generate` after every `generate` is not optional (decode graphs
+  replayed into a freed KV cache; see the old notes).
+- **The `clip_model` list is two categories**, `OPTIMIZER_CLIP_CATEGORIES = ("text_encoders",
+  "prompt_expansion")` (user's request; a yaml key of `clip` is ComfyUI's alias for the first).
+  `_optimizer_clip_files` lists and `_optimizer_clip_path` resolves in that order, and a category
+  that is not registered is skipped rather than assumed.
 - `ollama` is not a format here. `canonical_format` reads it as `openai` and `fork_settings` turns a
   stored `ollama` into `remote_unload_after` on. Upstream's `_unload_ollama_model` is dead code left
   in place to keep the diff small; do not call it, and when merging upstream do not let an
@@ -141,23 +153,24 @@ mid-run. Read that before changing any of it. What is specific to this branch:
 
 ## Porting status
 
-Done: route access, destination allowlist, API key handling; the `gguf` backend, thinking suppression
-and output cleanup, the two HTTP retries, `http_timeout`, cancel, `⏏` and `remote_unload_after`.
+Done: route access, destination allowlist, API key handling; the `gguf` and `clip` backends, thinking
+suppression and output cleanup, the two HTTP retries, `http_timeout`, cancel, `⏏` and
+`remote_unload_after`.
+
+**Dropped on purpose (user's decision, 2026-12-05):** the `optimizer_clip` node input. Only the
+`clip_model` file variant of the `clip` format was ported. Do not bring the wired input back.
 
 Still on `feature` only, in the order planned:
-1. The `clip` format (a ComfyUI text encoder as the LLM). The `clip_model` file variant fits
-   `generate_local` directly - it already takes OpenAI-shaped parts and decodes them
-   (`_optimizer_clip_part_tensors`). The wired `optimizer_clip` input needs a node input and a path
-   through `generate`, and may not be worth carrying over; ask before porting it.
-2. Reference videos for chat APIs and local models: `_optimizer_video_still_parts`, change-based frame
+1. Reference videos for chat APIs and local models: `_optimizer_video_still_parts`, change-based frame
    selection with timestamps, the `video_sample` setting. The pure helpers are already in
    `optimizer_backends.py`; the PyAV decode and the hook into `_optimizer_media_parts` are not.
    Upstream has its own image downscale (`_optimizer_image_upload_bytes`), so the fork's 1 MP cap is
    only needed if that proves too large for local vision models.
-3. `MiniMaxH3EasyMediaSwitch`, per-image padding, LoRA `trigger_words`, force optimize on run,
+2. `MiniMaxH3EasyMediaSwitch`, per-image padding, LoRA `trigger_words`, force optimize on run,
    model-name matching additions in `_has_role`.
-4. Prompt tabs (Source / Optimized fields). Upstream rewrote the editor and added language modes, so
-   this is a redesign against the new editor rather than a transplant.
+3. Prompt tabs (Source / Optimized fields). Upstream rewrote the editor and added language modes, so
+   this is a redesign against the new editor rather than a transplant. Port the tab strip CSS from the
+   tip of `feature`, where the tab labels were enlarged at the user's request (9px was too small).
 
 ## Conventions
 

@@ -12,7 +12,8 @@ const T = (zh, en) => (ZH ? zh : en);
 // Duplicated in optimizer_backends.py - the server's normalization is the one
 // that counts, these only keep the dialog from offering what it would clamp.
 const FORMAT_GGUF = "gguf";
-const FORMATS = ["openai", "responses", "gemini", FORMAT_GGUF];
+const FORMAT_CLIP = "clip";
+const FORMATS = ["openai", "responses", "gemini", FORMAT_CLIP, FORMAT_GGUF];
 const REMOTE_UNLOAD_FORMATS = ["openai", "responses"];
 const GGUF_MMPROJ_AUTO = "auto";
 const GGUF_MMPROJ_NONE = "none";
@@ -22,10 +23,19 @@ const GGUF_CONTEXT = { fallback: 16384, min: 512, max: 1048576 };
 const GGUF_GPU_LAYERS = { fallback: -1, min: -1, max: 1024 };
 
 const GGUF_ENDPOINT = "/minimax_h3_easy/gguf_models";
+const CLIP_ENDPOINT = "/minimax_h3_easy/clip_models";
 const CANCEL_ENDPOINT = "/minimax_h3_easy/prompt_optimize_cancel";
 const UNLOAD_ENDPOINT = "/minimax_h3_easy/prompt_optimizer_unload";
 
 export const FORK_OPTIMIZER_TEXT = Object.freeze({
+    formatClip: T("\u6587\u672c\u7f16\u7801\u5668\uff08\u672c\u5730\uff09", "Text encoder (local)"),
+    clipModel: T("\u6587\u672c\u7f16\u7801\u5668", "Text encoder"),
+    clipEmpty: T("\u672a\u627e\u5230 .safetensors \u6587\u4ef6", "No .safetensors file found"),
+    clipMissing: T("\u8bf7\u5148\u5728\u8bbe\u7f6e\u4e2d\u9009\u62e9\u6587\u672c\u7f16\u7801\u5668\u3002", "Select a text encoder in the settings first."),
+    clipHint: T(
+        "\u4f7f\u7528 ComfyUI \u683c\u5f0f\u7684\u6587\u672c\u7f16\u7801\u5668\uff08text_encoders / clip \u6216 prompt_expansion \u4e0b\u7684 .safetensors\uff09\u4f5c\u4e3a LLM\uff0c\u4e0d\u9700\u8981 API\u3002\u5fc5\u987b\u662f\u57fa\u4e8e LLM \u7684\u7f16\u7801\u5668\uff08Qwen3-VL\u3001Qwen3.5\u3001Gemma\uff09\uff0c\u4e0d\u80fd\u662f CLIP \u6216 T5\u3002\u5f00\u542f\u8bfb\u53d6\u5a92\u4f53\u540e\uff0c\u6bcf\u5f20\u56fe\u7247\u4f1a\u5148\u9010\u4e2a\u751f\u6210\u63cf\u8ff0\uff0c\u518d\u4f5c\u4e3a\u6587\u672c\u4f7f\u7528\u3002\u5de5\u4f5c\u6d41\u8fd0\u884c\u671f\u95f4\u4ece\u7f16\u8f91\u5668\u4f18\u5316\u4f1a\u88ab\u62d2\u7edd\u3002",
+        "Runs a text encoder in ComfyUI's own format (a .safetensors under text_encoders / clip or prompt_expansion) as the LLM; no API involved. It has to be an LLM-based encoder (Qwen3-VL, Qwen3.5, Gemma), not a CLIP or T5. With Read connected media on, each image is described on its own first and passed along as text. Optimizing from the editor is refused while a workflow is running.",
+    ),
     formatGguf: T("GGUF（本地 llama-cpp）", "GGUF (local llama-cpp)"),
     httpTimeout: T("请求超时（秒）", "Request timeout (seconds)"),
     localMaxLength: T("生成上限 (tokens)", "Max generated tokens"),
@@ -63,6 +73,8 @@ export const FORK_OPTIMIZER_DEFAULTS = Object.freeze({
     gguf_gpu_layers: GGUF_GPU_LAYERS.fallback,
     gguf_unload_after: false,
     gguf_describe_media: false,
+    clip_model: "",
+    clip_unload_after: false,
 });
 
 function flag(value, fallback = false) {
@@ -85,7 +97,12 @@ export function forkOptimizerFormat(value) {
 }
 
 export function isLocalOptimizerFormat(value) {
-    return forkOptimizerFormat(value) === FORMAT_GGUF;
+    return [FORMAT_GGUF, FORMAT_CLIP].includes(forkOptimizerFormat(value));
+}
+
+/** The message for a local format whose model has not been chosen. */
+export function localOptimizerMissingText(value) {
+    return forkOptimizerFormat(value) === FORMAT_CLIP ? FORK_OPTIMIZER_TEXT.clipMissing : FORK_OPTIMIZER_TEXT.ggufMissing;
 }
 
 export function canRemoteUnloadFormat(value) {
@@ -105,6 +122,8 @@ export function normalizeForkOptimizerSettings(source) {
         gguf_gpu_layers: integer(value.gguf_gpu_layers ?? GGUF_GPU_LAYERS.fallback, GGUF_GPU_LAYERS),
         gguf_unload_after: flag(value.gguf_unload_after),
         gguf_describe_media: flag(value.gguf_describe_media),
+        clip_model: String(value.clip_model || "").trim(),
+        clip_unload_after: flag(value.clip_unload_after),
     };
 }
 
@@ -114,7 +133,8 @@ export function normalizeForkOptimizerSettings(source) {
  */
 export function localOptimizerConfigured(state) {
     if (!isLocalOptimizerFormat(state?.api_format)) return null;
-    return Boolean(String(state?.gguf_model || "").trim());
+    const key = forkOptimizerFormat(state.api_format) === FORMAT_CLIP ? "clip_model" : "gguf_model";
+    return Boolean(String(state?.[key] || "").trim());
 }
 
 // --------------------------------------------------------------------------- //
@@ -206,6 +226,13 @@ async function loadGgufCatalog() {
     };
 }
 
+async function loadClipCatalog() {
+    const response = await callPromptOptimizerRoute(CLIP_ENDPOINT);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.ok) throw new Error(data?.error || `HTTP ${response.status}`);
+    return Array.isArray(data.models) ? data.models : [];
+}
+
 // The dialog's select takes `{ value: label }`. A configured file the scan no
 // longer finds stays listed rather than silently becoming a different one; the
 // server reports it clearly.
@@ -217,12 +244,12 @@ function mmprojOptions(selected, catalog = []) {
     return options;
 }
 
-function modelOptions(selected, catalog = []) {
+function modelOptions(selected, catalog = [], emptyLabel = FORK_OPTIMIZER_TEXT.ggufEmpty) {
     const options = {};
     for (const name of catalog) options[name] = name;
     const wanted = String(selected || "").trim();
     if (wanted && !(wanted in options)) options[wanted] = wanted;
-    if (!Object.keys(options).length) options[""] = FORK_OPTIMIZER_TEXT.ggufEmpty;
+    if (!Object.keys(options).length) options[""] = emptyLabel;
     return options;
 }
 
@@ -274,6 +301,11 @@ export function buildForkOptimizerSettings({ settings, apiFormat, ui, apiRows, r
     const ggufUnload = switchRow(FORK_OPTIMIZER_TEXT.ggufUnload, settings.gguf_unload_after);
     const ggufDescribe = switchRow(FORK_OPTIMIZER_TEXT.ggufDescribe, settings.gguf_describe_media);
     const remoteUnload = switchRow(FORK_OPTIMIZER_TEXT.remoteUnloadAfter, settings.remote_unload_after);
+    const clipModel = ui.makeSelect(
+        settings.clip_model, null, modelOptions(settings.clip_model, [], FORK_OPTIMIZER_TEXT.clipEmpty),
+    );
+    const clipUnload = switchRow(FORK_OPTIMIZER_TEXT.ggufUnload, settings.clip_unload_after);
+    const clipModelRow = ui.makeRow(FORK_OPTIMIZER_TEXT.clipModel, clipModel);
 
     const httpTimeoutRow = ui.makeRow(FORK_OPTIMIZER_TEXT.httpTimeout, httpTimeout);
     const ggufModelRow = ui.makeRow(FORK_OPTIMIZER_TEXT.ggufModel, ggufModel);
@@ -301,28 +333,55 @@ export function buildForkOptimizerSettings({ settings, apiFormat, ui, apiRows, r
         });
     };
 
+    let clipCatalogLoaded = false;
+    const refreshClipCatalog = () => {
+        if (clipCatalogLoaded) return;
+        clipCatalogLoaded = true;
+        loadClipCatalog().then((names) => {
+            const selected = clipModel.value;
+            clipModel.setOptions(modelOptions(selected, names, FORK_OPTIMIZER_TEXT.clipEmpty));
+            if (selected) clipModel.value = selected;
+        }).catch((error) => {
+            clipCatalogLoaded = false;
+            onError?.(error);
+        });
+    };
+
     // Each format uses a different half of the form, so only its own rows stay
     // visible.
     const sync = () => {
-        const local = isLocalOptimizerFormat(apiFormat.value);
+        const format = forkOptimizerFormat(apiFormat.value);
+        const gguf = format === FORMAT_GGUF;
+        const clip = format === FORMAT_CLIP;
+        const local = gguf || clip;
         for (const row of apiRows) row.hidden = local;
         httpTimeoutRow.hidden = local;
-        for (const row of [hint, ggufModelRow, ggufMmprojRow, ggufContextRow, ggufGpuLayersRow, localMaxLengthRow, ggufUnload.row]) {
-            row.hidden = !local;
+        hint.hidden = !local;
+        hint.textContent = clip ? FORK_OPTIMIZER_TEXT.clipHint : FORK_OPTIMIZER_TEXT.ggufHint;
+        localMaxLengthRow.hidden = !local;
+        for (const row of [ggufModelRow, ggufMmprojRow, ggufContextRow, ggufGpuLayersRow, ggufUnload.row]) {
+            row.hidden = !gguf;
         }
-        // Describing media one at a time only means something once media is read.
-        ggufDescribe.row.hidden = !local || !readMedia.checked;
+        clipModelRow.hidden = !clip;
+        clipUnload.row.hidden = !clip;
+        if (clip) refreshClipCatalog();
+        // Describing media one at a time is a GGUF choice (the text encoder
+        // always does), and only means something once media is read.
+        ggufDescribe.row.hidden = !gguf || !readMedia.checked;
         // The automatic counterpart of the unload button, offered where that
         // button is: Gemini has nothing to free, GGUF has its own switch.
         remoteUnload.row.hidden = !canRemoteUnloadFormat(apiFormat.value);
-        if (local) refreshCatalog();
+        if (gguf) refreshCatalog();
     };
     apiFormat.addEventListener("change", sync);
     readMedia.addEventListener("click", () => sync());
 
     return {
-        top: [hint, httpTimeoutRow, ggufModelRow, ggufMmprojRow, ggufContextRow, ggufGpuLayersRow, localMaxLengthRow],
-        bottom: [ggufDescribe.row, ggufUnload.row, remoteUnload.row],
+        top: [
+            hint, httpTimeoutRow, ggufModelRow, ggufMmprojRow, ggufContextRow, ggufGpuLayersRow, clipModelRow,
+            localMaxLengthRow,
+        ],
+        bottom: [ggufDescribe.row, ggufUnload.row, clipUnload.row, remoteUnload.row],
         sync,
         values: () => ({
             remote_unload_after: remoteUnload.control.checked,
@@ -334,6 +393,8 @@ export function buildForkOptimizerSettings({ settings, apiFormat, ui, apiRows, r
             gguf_gpu_layers: ggufGpuLayers.value,
             gguf_unload_after: ggufUnload.control.checked,
             gguf_describe_media: ggufDescribe.control.checked,
+            clip_model: clipModel.value,
+            clip_unload_after: clipUnload.control.checked,
         }),
     };
 }

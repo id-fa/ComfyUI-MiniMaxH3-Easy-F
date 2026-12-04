@@ -9,6 +9,7 @@ import {
     forkOptimizerFormat,
     isLocalOptimizerFormat,
     localOptimizerConfigured,
+    localOptimizerMissingText,
     makePromptOptimizerUnloadButton,
     newPromptOptimizerRequestId,
     normalizeForkOptimizerSettings,
@@ -353,6 +354,7 @@ const OPTION_DEFS = {
         gemini: ZH_BROWSER ? "Gemini \u539f\u751f" : "Gemini Native",
         // Fork: upstream's `ollama` is read as `openai` (its unload became the
         // "unload after optimizing" switch); `gguf` is a model loaded locally.
+        clip: FORK_OPTIMIZER_TEXT.formatClip,
         gguf: FORK_OPTIMIZER_TEXT.formatGguf,
     },
     prompt_optimizer_scene_guide: {
@@ -5918,7 +5920,7 @@ async function optimizePromptFromEditor(node) {
     const state = promptOptimizerState(node);
     if (!promptOptimizerConfigured(state)) {
         // Fork: name the setting that is actually missing.
-        notifyPromptOptimizer(isLocalOptimizerFormat(state.api_format) ? FORK_OPTIMIZER_TEXT.ggufMissing : TEXT.optimizerMissing);
+        notifyPromptOptimizer(isLocalOptimizerFormat(state.api_format) ? localOptimizerMissingText(state.api_format) : TEXT.optimizerMissing);
         return;
     }
     const currentPrompt = promptTextForOptimizer(node);

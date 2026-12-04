@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import contextvars
 import functools
 import inspect
@@ -37,8 +38,10 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import requests
+import torch
 
 import comfy.model_management
+import comfy.utils
 import folder_paths
 
 from . import optimizer_guard
@@ -60,8 +63,8 @@ OPTIMIZER_FORMAT_OPENAI = "openai"
 OPTIMIZER_FORMAT_RESPONSES = "responses"
 OPTIMIZER_FORMAT_GEMINI = "gemini"
 # Local text generation through a ComfyUI text encoder instead of an HTTP API:
-# the one wired to the `optimizer_clip` input, or the `clip_model` file this pack
-# loads on its own when nothing is wired.
+# the `clip_model` file, which this pack loads on its own. (The older fork line
+# also took an encoder wired to an `optimizer_clip` input; that was dropped.)
 OPTIMIZER_FORMAT_CLIP = "clip"
 # Local text generation through a GGUF model loaded by llama-cpp-python.
 OPTIMIZER_FORMAT_GGUF = "gguf"
@@ -73,13 +76,13 @@ OPTIMIZER_FORMATS = (
     OPTIMIZER_FORMAT_OPENAI,
     OPTIMIZER_FORMAT_RESPONSES,
     OPTIMIZER_FORMAT_GEMINI,
+    OPTIMIZER_FORMAT_CLIP,
     OPTIMIZER_FORMAT_GGUF,
 )
 # The formats `_optimizer_http_json` can serve, i.e. everything that is a remote
 # call rather than a model this process has to load.
 OPTIMIZER_HTTP_FORMATS = (OPTIMIZER_FORMAT_OPENAI, OPTIMIZER_FORMAT_RESPONSES, OPTIMIZER_FORMAT_GEMINI)
-# `clip` is not ported yet; when it is, it joins this tuple and OPTIMIZER_FORMATS.
-OPTIMIZER_LOCAL_FORMATS = (OPTIMIZER_FORMAT_GGUF,)
+OPTIMIZER_LOCAL_FORMATS = (OPTIMIZER_FORMAT_CLIP, OPTIMIZER_FORMAT_GGUF)
 # The formats `_optimizer_remote_unload` has something to free for: the two
 # OpenAI-shaped ones, because the servers people run locally behind them (LM
 # Studio, Ollama) are the only ones with a management route. `gemini` is a cloud
@@ -98,9 +101,8 @@ OPTIMIZER_GGUF_CONTEXT = 16384
 OPTIMIZER_GGUF_CONTEXT_MIN = 512
 OPTIMIZER_GGUF_CONTEXT_LIMIT = 1048576
 OPTIMIZER_GGUF_GPU_LAYERS = -1
-# Where the `clip_model` setting looks: a text encoder in ComfyUI's own
-# safetensors format, loaded through `comfy.sd.load_clip`.
-OPTIMIZER_CLIP_DIR = "text_encoders"
+# A text encoder in ComfyUI's own safetensors format, loaded through
+# `comfy.sd.load_clip`.
 OPTIMIZER_CLIP_EXTENSIONS = (".safetensors", ".sft")
 # Every reference image an optimizer sees is first shrunk to this area (never
 # enlarged), whatever the backend and whichever path it runs from. It is not the
@@ -1580,6 +1582,498 @@ def _optimizer_gguf_json(
     return text
 
 
+def _tokenizer_accepts(clip, name: str) -> bool:
+    """True when the tokenizer declares `name` as a real parameter.
+
+    Every tokenizer also takes **kwargs, so an unsupported media argument is
+    silently dropped instead of raising. Checking the signature is what keeps
+    `video=` away from an encoder that would ignore it.
+    """
+    try:
+        return name in inspect.signature(clip.tokenizer.tokenize_with_weights).parameters
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _stack_stills(stills: list) -> Any:
+    """Pack per-image tensors into the single batch an `image=` tokenizer wants.
+
+    Such a tokenizer derives one resize target from the batch shape, so images
+    that do not already match the first one are stretched to it. Tokenizers
+    that accept an `images=` list keep their original sizes instead.
+    """
+    first = stills[0][..., :3]
+    if len(stills) == 1:
+        return first
+    height, width = int(first.shape[1]), int(first.shape[2])
+    normalized = [first]
+    for image in stills[1:]:
+        image = image[..., :3]
+        if int(image.shape[1]) != height or int(image.shape[2]) != width:
+            image = comfy.utils.common_upscale(
+                image.movedim(-1, 1), width, height, "bilinear", "disabled",
+            ).movedim(1, -1)
+        normalized.append(image)
+    return torch.cat(normalized, dim=0)
+
+
+def _optimizer_clip_still_media(clip, stills: list) -> dict[str, Any]:
+    """Stills on whichever image argument this tokenizer declares, or {} for none."""
+    if not stills:
+        return {}
+    if _tokenizer_accepts(clip, "images"):
+        return {"images": [image[..., :3] for image in stills]}
+    if _tokenizer_accepts(clip, "image"):
+        return {"image": _stack_stills(stills)}
+    return {}
+
+
+def _optimizer_clip_tokens(clip, text: str, media: Mapping[str, Any] | None = None):
+    extra = dict(media or {})
+    try:
+        return clip.tokenize(text, skip_template=False, min_length=1, thinking=False, **extra)
+    except TypeError:
+        # Older ComfyUI builds expose a narrower tokenize signature.
+        try:
+            return clip.tokenize(text, **extra)
+        except TypeError:
+            if extra:
+                logging.warning("MiniMax H3 Easy: this text encoder rejected the attached media; optimizing from text only.")
+            return clip.tokenize(text)
+
+
+def _optimizer_clip_after_generate() -> None:
+    """What the executor does after every node, for a `generate` that was not one.
+
+    A Qwen3 encoder decodes through per-layer CUDA graphs that
+    `comfy.model_prefetch` captures on the first decode step and replays for as
+    long as the layer's weights sit in the same VRAM block. Nothing else is
+    compared, so the *second* `generate()` on a loaded model replays graphs that
+    write into the first call's KV cache — freed by then — and the scatter into
+    it dies with a device-side assert that takes the whole process down.
+    `execution.py` drops the graphs in the `finally` of each node; this pack
+    calls `generate` several times per node (one describe pass per asset, then
+    the final pass) and from the editor route, so it drops them itself after
+    every call. Cheap when there is nothing to drop.
+    """
+    try:
+        import comfy.model_prefetch
+    except Exception:
+        return
+    cleanup = getattr(comfy.model_prefetch, "cleanup_prefetch_queues", None)
+    if cleanup is None:
+        return
+    try:
+        cleanup()
+    except Exception as exc:
+        logging.warning("MiniMax H3 Easy: could not drop the text encoder's decode graphs (%s).", exc)
+
+
+def _optimizer_clip_generate(
+    clip,
+    system_prompt: str,
+    user_prompt: str,
+    max_length: int,
+    media: Mapping[str, Any] | None = None,
+    context: str = "",
+) -> str:
+    """Rewrite a prompt with a ComfyUI text encoder.
+
+    This mirrors ComfyUI's built-in Generate Text node: tokenize, generate,
+    decode. Only encoders whose model implements text generation (Gemma and
+    similar LLM-backed encoders) support this; a plain CLIP raises instead of
+    silently returning nothing. Sampling is disabled so re-running a workflow
+    with an unchanged prompt returns the same text.
+    """
+    if clip is None:
+        raise ValueError("Select a text encoder in the prompt optimization settings")
+    if not hasattr(clip, "generate") or not hasattr(clip, "decode"):
+        raise ValueError(
+            "This ComfyUI build cannot generate text from a CLIP input. "
+            "Update ComfyUI, or select an HTTP API format in the prompt optimization settings."
+        )
+    sections = [system_prompt]
+    if context.strip():
+        sections.append(f"=== CONNECTED MEDIA ===\n{context.strip()}")
+    sections.append(f"=== USER PROMPT ===\n{user_prompt}")
+    tokens = _optimizer_clip_tokens(clip, "\n\n".join(sections), media)
+    length = min(PROMPT_OPTIMIZER_CLIP_LENGTH_LIMIT, max(PROMPT_OPTIMIZER_CLIP_MIN_LENGTH, int(max_length)))
+    try:
+        generated = clip.generate(
+            tokens,
+            do_sample=False,
+            max_length=length,
+            temperature=1.0,
+            top_k=50,
+            top_p=0.95,
+            min_p=0.0,
+            repetition_penalty=1.0,
+            presence_penalty=0.0,
+            seed=0,
+        )
+    except TypeError:
+        generated = clip.generate(tokens, max_length=length)
+    except (AttributeError, NotImplementedError) as exc:
+        raise ValueError(
+            "The selected text encoder cannot generate text. Use an LLM-backed encoder "
+            f"such as Gemma, or select an HTTP API format instead ({type(exc).__name__}: {exc})."
+        ) from exc
+    finally:
+        _optimizer_clip_after_generate()
+    result = _strip_optimizer_output(clip.decode(generated))
+    if not result:
+        raise ValueError("The text encoder returned an empty prompt")
+    return result
+
+
+_OPTIMIZER_CLIP_LOCK = threading.RLock()
+_OPTIMIZER_CLIP_STATE: dict[str, Any] = {"path": None, "clip": None}
+# Same reason as _OPTIMIZER_GGUF_BUSY: the unload button must not take the
+# weights from under a run.
+_OPTIMIZER_CLIP_BUSY = 0
+# The request id of the editor-route run that is generating right now, so the
+# cancel route can tell whether comfy's interrupt flag would stop *our* run.
+_OPTIMIZER_CLIP_ACTIVE_REQUEST = ""
+
+
+def _optimizer_clip_hold(delta: int) -> None:
+    global _OPTIMIZER_CLIP_BUSY
+    with _OPTIMIZER_CLIP_LOCK:
+        _OPTIMIZER_CLIP_BUSY = max(0, _OPTIMIZER_CLIP_BUSY + delta)
+
+
+def _optimizer_clip_set_active(request_id: str) -> None:
+    global _OPTIMIZER_CLIP_ACTIVE_REQUEST
+    with _OPTIMIZER_CLIP_LOCK:
+        _OPTIMIZER_CLIP_ACTIVE_REQUEST = str(request_id or "")
+
+
+def _optimizer_clip_interrupt(request_id: str) -> bool:
+    """Stop the editor-route text encoder run `request_id` through comfy's own interrupt.
+
+    Every op the encoder runs calls `throw_exception_if_processing_interrupted`,
+    so this stops the generation at the next kernel — the progress-bar hook only
+    hears from `ProgressBar` every 0.5 % of the budget, which at a few seconds a
+    token is minutes. The flag is global, so it is only raised while no workflow
+    is executing (the route refused to start next to one, but one may have been
+    queued since) — a workflow resets it at its own start anyway.
+    """
+    with _OPTIMIZER_CLIP_LOCK:
+        if not request_id or request_id != _OPTIMIZER_CLIP_ACTIVE_REQUEST:
+            return False
+    if _optimizer_clip_workflow_running():
+        return False
+    comfy.model_management.interrupt_current_processing(True)
+    return True
+
+
+# Where the `clip_model` setting looks. `text_encoders` is ComfyUI's category
+# (an `extra_model_paths.yaml` key of `clip` is its old name and lands there
+# too); `prompt_expansion` is where some installs keep LLM-style encoders.
+OPTIMIZER_CLIP_CATEGORIES = ("text_encoders", "prompt_expansion")
+
+
+def _optimizer_clip_files() -> dict[str, str]:
+    """Loader name -> category, for every safetensors text encoder ComfyUI lists.
+
+    A name found in two categories keeps the first, which is also the order
+    `_optimizer_clip_path` resolves it in.
+    """
+    found: dict[str, str] = {}
+    for category in OPTIMIZER_CLIP_CATEGORIES:
+        if not _category_paths(category):
+            continue
+        try:
+            names = folder_paths.get_filename_list(category)
+        except Exception:
+            continue
+        for name in names:
+            if str(name).lower().endswith(OPTIMIZER_CLIP_EXTENSIONS):
+                found.setdefault(str(name), category)
+    return found
+
+
+def _optimizer_clip_catalog() -> list[str]:
+    return sorted(_optimizer_clip_files())
+
+
+def _optimizer_clip_path(name: str) -> str:
+    for category in OPTIMIZER_CLIP_CATEGORIES:
+        if not _category_paths(category):
+            continue
+        try:
+            path = folder_paths.get_full_path(category, name)
+        except Exception:
+            path = None
+        if path:
+            return path
+    return ""
+
+
+def _optimizer_clip_release() -> None:
+    with _OPTIMIZER_CLIP_LOCK:
+        clip = _OPTIMIZER_CLIP_STATE.get("clip")
+        _OPTIMIZER_CLIP_STATE["clip"] = None
+        _OPTIMIZER_CLIP_STATE["path"] = None
+    if clip is None:
+        return
+    try:
+        # Dropping the reference alone leaves the weights on the GPU until
+        # comfy next collects its loaded-model list.
+        comfy.model_management.unload_model_and_clones(clip.patcher)
+        del clip
+        comfy.model_management.soft_empty_cache()
+    except Exception as exc:
+        logging.warning("MiniMax H3 Easy: could not unload the optimizer text encoder cleanly (%s).", exc)
+
+
+def _optimizer_clip_unload_now() -> str:
+    """`_optimizer_gguf_unload_now` for this backend: `busy`, `idle` or `unloaded`."""
+    with _OPTIMIZER_CLIP_LOCK:
+        if _OPTIMIZER_CLIP_BUSY > 0:
+            return "busy"
+        if _OPTIMIZER_CLIP_STATE.get("clip") is None:
+            return "idle"
+        _optimizer_clip_release()
+    return "unloaded"
+
+
+def _optimizer_clip_model(settings: Mapping[str, Any]):
+    """Load (or reuse) the configured text encoder through comfy's own loader."""
+    requested = str(settings.get("clip_model") or "").strip()
+    if not requested:
+        raise ValueError("Select a text encoder in the prompt optimization settings")
+    path = _optimizer_clip_path(requested)
+    if not path:
+        raise ValueError(
+            f"Text encoder not found under {' or '.join(OPTIMIZER_CLIP_CATEGORIES)}: {requested}"
+        )
+    with _OPTIMIZER_CLIP_LOCK:
+        if _OPTIMIZER_CLIP_STATE.get("clip") is not None and _OPTIMIZER_CLIP_STATE.get("path") == path:
+            return _OPTIMIZER_CLIP_STATE["clip"]
+    _optimizer_clip_release()
+
+    import comfy.sd
+
+    _optimizer_log("loading text encoder %s...", requested)
+    started = time.perf_counter()
+    # No clip type: the generic wrapper of each family is the one that generates.
+    # A type would select an image model's conditioning variant of it instead —
+    # which is also why this is not `_load_text_encoder`, whose "minimax" type is
+    # what H3 conditions on.
+    clip = comfy.sd.load_clip(
+        ckpt_paths=[path], embedding_directory=folder_paths.get_folder_paths("embeddings"),
+    )
+    # Every comfy encoder wrapper has a `generate`; what a CLIP or T5 lacks is
+    # the language model underneath for it to forward to.
+    wrapper = clip.cond_stage_model
+    inner = getattr(wrapper, str(getattr(wrapper, "clip", "")), wrapper)
+    # A wrapper built some other way is left to fail in `generate` itself.
+    transformer = getattr(inner, "transformer", None)
+    if transformer is not None and not callable(getattr(transformer, "generate", None)):
+        del clip, wrapper, inner, transformer
+        raise ValueError(
+            f"{requested} is a text encoder ComfyUI cannot generate text with. "
+            "Pick an LLM-based one (Qwen3-VL, Qwen3.5, Gemma)."
+        )
+    _optimizer_log("text encoder loaded in %.1fs", time.perf_counter() - started)
+    with _OPTIMIZER_CLIP_LOCK:
+        _OPTIMIZER_CLIP_STATE["clip"] = clip
+        _OPTIMIZER_CLIP_STATE["path"] = path
+    return clip
+
+
+def _optimizer_clip_part_tensors(parts: Sequence[Mapping[str, Any]]) -> list[Any]:
+    """The request's image parts as the `[1, H, W, 3]` tensors comfy tokenizes.
+
+    Going back through the encoded parts rather than around them keeps one media
+    pipeline for the editor route: the sampling, the tags and the skip report
+    are already decided by the time a backend is chosen.
+    """
+    import numpy
+    from PIL import Image
+
+    tensors = []
+    for part in parts:
+        url = str((part.get("image_url") or {}).get("url") or "")
+        if not url.startswith("data:") or "," not in url:
+            continue
+        try:
+            image = Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))).convert("RGB")
+        except Exception as exc:
+            logging.warning("MiniMax H3 Easy: could not decode a connected image for the text encoder (%s).", exc)
+            continue
+        # Upstream sizes these for an API; a local encoder gets the fork's 1 MP cap.
+        size = _optimizer_image_fit(image.width, image.height)
+        if size is not None:
+            image = image.resize(size)
+        tensors.append(torch.from_numpy(numpy.asarray(image).astype(numpy.float32) / 255.0).unsqueeze(0))
+    return tensors
+
+
+def _optimizer_clip_workflow_running() -> bool:
+    try:
+        from server import PromptServer
+
+        queue = getattr(getattr(PromptServer, "instance", None), "prompt_queue", None)
+        return bool(getattr(queue, "currently_running", None))
+    except Exception:
+        return False
+
+
+@contextlib.contextmanager
+def _optimizer_clip_cancel_hook(should_stop):
+    """Make comfy's token loop stoppable from the editor.
+
+    `generate` takes no callback, but it ticks a `ProgressBar`, and a progress
+    bar calls the global hook. The server's hook is swapped for one that polls
+    the cancel registry — on this thread only, so a workflow queued meanwhile
+    keeps its progress. The server's own hook is not called for this run: it
+    reports to whichever node executed last.
+    """
+    if should_stop is None:
+        yield
+        return
+    import comfy.utils
+
+    original = comfy.utils.PROGRESS_BAR_HOOK
+    owner = threading.get_ident()
+
+    def hook(value, total, preview=None, **kwargs):
+        if threading.get_ident() != owner:
+            return original(value, total, preview, **kwargs) if original is not None else None
+        if should_stop():
+            raise _OptimizerCancelled("Prompt optimization was cancelled")
+        return None
+
+    comfy.utils.PROGRESS_BAR_HOOK = hook
+    try:
+        yield
+    finally:
+        if comfy.utils.PROGRESS_BAR_HOOK is hook:
+            comfy.utils.PROGRESS_BAR_HOOK = original
+
+
+def _optimizer_clip_part_descriptions(
+    clip,
+    media_items: Sequence[Mapping[str, Any]],
+    max_length: int,
+    should_stop=None,
+) -> tuple[str, int]:
+    """One describe pass per attached asset, returned as one text block.
+
+    The assets arrive as request parts (`_attached_media_items`), which are
+    decoded back into the tensors comfy tokenizes.
+    """
+    describable = [item for item in media_items if str(item.get("type")) in OPTIMIZER_CLIP_DESCRIBE_REQUESTS]
+    if not describable:
+        return "", 0
+    lines = []
+    length = min(int(max_length), OPTIMIZER_CLIP_DESCRIBE_LENGTH)
+    started = time.perf_counter()
+    _optimizer_log("describing %d connected media with the text encoder", len(describable))
+    for index, item in enumerate(describable, start=1):
+        if should_stop is not None and should_stop():
+            raise _OptimizerCancelled("Prompt optimization was cancelled")
+        media_type = str(item.get("type"))
+        label = str(item.get("tag") or f"{media_type} {index}")
+        stills = _optimizer_clip_part_tensors(item.get("parts") or [])[:OPTIMIZER_CLIP_MAX_STILLS]
+        media = _optimizer_clip_still_media(clip, stills)
+        if not media:
+            # Saying nothing is better than letting the prompt writer imagine
+            # the content.
+            _optimizer_log("  %s (%d/%d): skipped, nothing of this %s can be shown to the encoder", label, index, len(describable), media_type)
+            continue
+        request = (
+            OPTIMIZER_VIDEO_STILLS_REQUEST.format(
+                count=len(stills),
+                detail=_optimizer_video_sample_detail(item.get("times") or [], float(item.get("duration") or 0.0)),
+            )
+            if item.get("sampled") else OPTIMIZER_CLIP_DESCRIBE_REQUESTS[media_type]
+        )
+        _optimizer_log("  %s (%d/%d): describing the %s...", label, index, len(describable), media_type)
+        step = time.perf_counter()
+        try:
+            description = _optimizer_clip_generate(clip, OPTIMIZER_CLIP_DESCRIBE_SYSTEM, request, length, media)
+        except ValueError as exc:
+            logging.warning("MiniMax H3 Easy: could not describe %s for the prompt optimizer (%s).", label, exc)
+            continue
+        _optimizer_log("  %s (%d/%d): %.1fs, %d chars", label, index, len(describable), time.perf_counter() - step, len(description))
+        lines.append(f"{label}: {description}")
+    _optimizer_log("described %d of %d connected media in %.1fs", len(lines), len(describable), time.perf_counter() - started)
+    return "\n".join(lines), len(lines)
+
+
+def _optimizer_clip_json(
+    settings: Mapping[str, Any],
+    system_prompt: str,
+    user_prompt: str,
+    media_parts: Sequence[Mapping[str, Any]],
+    should_stop,
+    request_id: str,
+) -> str:
+    """Optimize with the `clip_model` text encoder.
+
+    Always the two-stage shape: one describe pass per attached image, then a
+    text-only final pass. A text encoder has one slot per modality, so a whole
+    reference set in one request is lossy (one shared image batch, mismatched
+    sizes stretched).
+
+    `request_id` is set for an editor request and empty while a node executes.
+    The two differ in who owns comfy's model management and its interrupt flag.
+    """
+    editor = bool(request_id)
+    if editor:
+        # comfy's model management has no lock of its own: loading a model from
+        # this thread while the executor is moving its own would race over the
+        # same VRAM bookkeeping.
+        if _optimizer_clip_workflow_running():
+            raise ValueError("ComfyUI is running a workflow. Optimize again when it has finished.")
+        # The Cancel button sets this flag even when nothing is running, and it
+        # then stays up until the next workflow resets it - or until our first
+        # kernel trips over it. Nothing is running (checked above), so it is stale.
+        comfy.model_management.interrupt_current_processing(False)
+    started = time.perf_counter()
+    max_length = int(settings.get("local_max_length") or PROMPT_OPTIMIZER_CLIP_MAX_LENGTH)
+    items = _attached_media_items(media_parts)
+    _optimizer_clip_set_active(request_id)
+    try:
+        # The executor runs nodes under inference_mode, and a model loaded under
+        # one mode is not usable under the other, so both callers use it.
+        with torch.inference_mode():
+            clip = _optimizer_clip_model(settings)
+            _optimizer_log(
+                "optimizing the prompt with text encoder %s (guide=%d chars, images=%d)",
+                str(settings.get("clip_model") or ""), len(system_prompt), len(items),
+            )
+            # During execution comfy's own progress hook and interrupt apply.
+            with _optimizer_clip_cancel_hook(should_stop if editor else None):
+                described, count = _optimizer_clip_part_descriptions(clip, items, max_length, should_stop)
+                if count:
+                    described = _DESCRIBED_MEDIA_HEADER + described
+                _optimizer_log("writing the final prompt (descriptions=%d)...", count)
+                text = _optimizer_clip_generate(clip, system_prompt, user_prompt, max_length, None, described)
+    except comfy.model_management.InterruptProcessingException as exc:
+        # A BaseException, so a route's `except Exception` never sees it.
+        _optimizer_clip_release()
+        if not editor:
+            # ComfyUI's Cancel during a run: its to handle.
+            raise
+        if should_stop():
+            raise _OptimizerCancelled("Prompt optimization was cancelled") from exc
+        raise ValueError("ComfyUI's interrupt stopped the text encoder. Press the optimize button again.") from exc
+    except _OptimizerCancelled:
+        # Stopping hands the VRAM back, like the GGUF format.
+        _optimizer_clip_release()
+        raise
+    finally:
+        _optimizer_clip_set_active("")
+        if bool(settings.get("clip_unload_after")):
+            _optimizer_clip_release()
+    _optimizer_log("prompt optimization finished in %.1fs (%d chars)", time.perf_counter() - started, len(text))
+    return text
+
+
 # --------------------------------------------------------------------------- #
 # What nodes.py calls. Everything above is the fork's backend code as it was;
 # everything below is how it meets upstream's optimizer.
@@ -1654,6 +2148,8 @@ def fork_settings(source: Mapping[str, Any] | None) -> dict[str, Any]:
         "gguf_gpu_layers": integer("gguf_gpu_layers", OPTIMIZER_GGUF_GPU_LAYERS, -1, 1024),
         "gguf_unload_after": _flag(source.get("gguf_unload_after")),
         "gguf_describe_media": _flag(source.get("gguf_describe_media")),
+        "clip_model": str(source.get("clip_model") or "").strip(),
+        "clip_unload_after": _flag(source.get("clip_unload_after")),
     }
 
 
@@ -1682,8 +2178,11 @@ def uses_api_endpoint(api_format: Any) -> bool:
 
 def local_settings_complete(api_format: Any) -> bool:
     """`_prompt_optimizer_settings_complete` for a format with no URL or key."""
-    if str(api_format or "").strip().lower() == OPTIMIZER_FORMAT_GGUF:
+    api_format = str(api_format or "").strip().lower()
+    if api_format == OPTIMIZER_FORMAT_GGUF:
         return bool(stored_settings()["gguf_model"])
+    if api_format == OPTIMIZER_FORMAT_CLIP:
+        return bool(stored_settings()["clip_model"])
     return False
 
 
@@ -1740,9 +2239,15 @@ def http_call(
     return data
 
 
-# llama-cpp is not re-entrant, and upstream optimizes context segments several
-# at a time. One generation runs; the others wait their turn.
-_OPTIMIZER_GGUF_RUN_LOCK = threading.Lock()
+# Neither llama-cpp nor a comfy text encoder is re-entrant, and upstream
+# optimizes context segments several at a time. One generation runs; the others
+# wait their turn.
+_OPTIMIZER_LOCAL_RUN_LOCK = threading.Lock()
+# Put in front of per-image descriptions when they stand in for the images.
+_DESCRIBED_MEDIA_HEADER = (
+    "The media attached to this request are given below as text descriptions, "
+    "in the order they were attached.\n"
+)
 
 
 def _attached_media_items(media_parts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -1765,14 +2270,23 @@ def generate_local(
     Same contract as the HTTP call it stands in for: the system prompt, the
     user prompt and OpenAI-shaped image parts in, the rewritten prompt out.
     """
-    if str(api_format or "").strip().lower() != OPTIMIZER_FORMAT_GGUF:
+    api_format = str(api_format or "").strip().lower()
+    if api_format not in OPTIMIZER_LOCAL_FORMATS:
         raise ValueError(f"Unsupported local prompt optimization format: {api_format}")
     settings = stored_settings()
     should_stop = _should_stop()
     parts = [dict(part) for part in (media_parts or []) if isinstance(part, Mapping)]
-    with _OPTIMIZER_GGUF_RUN_LOCK:
+    with _OPTIMIZER_LOCAL_RUN_LOCK:
         if should_stop():
             raise _OptimizerCancelled("Prompt optimization was cancelled")
+        if api_format == OPTIMIZER_FORMAT_CLIP:
+            # Held for the whole run, so the unload button cannot take the
+            # weights from under it.
+            _optimizer_clip_hold(1)
+            try:
+                return _optimizer_clip_json(settings, system_prompt, user_prompt, parts, should_stop, _REQUEST_ID.get())
+            finally:
+                _optimizer_clip_hold(-1)
         # Held across the describe pass and the final pass together, so an
         # unload pressed in between is refused instead of freeing a model that
         # is about to be used again.
@@ -1792,10 +2306,7 @@ def generate_local(
                     )
                     describe = False
             if describe:
-                described = (
-                    "The media attached to this request are given below as text descriptions, "
-                    "in the order they were attached.\n" + described
-                )
+                described = _DESCRIBED_MEDIA_HEADER + described
             return _optimizer_gguf_json(
                 settings, system_prompt, user_prompt, [] if describe else parts, should_stop, described, describe,
             )
@@ -1864,6 +2375,16 @@ def register_routes(routes) -> None:
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
 
+    @routes.get("/minimax_h3_easy/clip_models")
+    async def _clip_models_get(request):
+        denied = optimizer_guard.refusal(request)
+        if denied is not None:
+            return denied
+        try:
+            return web.json_response({"ok": True, "models": await asyncio.to_thread(_optimizer_clip_catalog)})
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
     @routes.post("/minimax_h3_easy/prompt_optimizer_unload")
     async def _prompt_optimizer_unload(request):
         """Free the model the configured backend is holding.
@@ -1878,9 +2399,11 @@ def register_routes(routes) -> None:
         try:
             settings = stored_settings()
             api_format = settings["api_format"]
-            if api_format == OPTIMIZER_FORMAT_GGUF:
-                # llm.close() blocks while the weights are freed.
-                state = await asyncio.to_thread(_optimizer_gguf_unload_now)
+            if api_format in OPTIMIZER_LOCAL_FORMATS:
+                # Freeing the weights blocks, so it stays off the event loop.
+                state = await asyncio.to_thread(
+                    _optimizer_gguf_unload_now if api_format == OPTIMIZER_FORMAT_GGUF else _optimizer_clip_unload_now,
+                )
                 if state == "busy":
                     return web.json_response(
                         {"ok": False, "busy": True, "error": "A prompt optimization is still running"}, status=409,
@@ -1908,6 +2431,10 @@ def register_routes(routes) -> None:
             if not _optimizer_cancel(request_id):
                 return web.json_response({"ok": False, "error": "A request id is required"}, status=400)
             _optimizer_log("cancel requested for prompt optimization %s", request_id)
+            # The GGUF loop polls the registry between tokens; a text encoder
+            # run is stopped through comfy's interrupt, which its next op checks.
+            if _optimizer_clip_interrupt(request_id):
+                _optimizer_log("interrupting the text encoder")
             return web.json_response({"ok": True})
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
