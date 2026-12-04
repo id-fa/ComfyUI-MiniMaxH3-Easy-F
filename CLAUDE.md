@@ -20,8 +20,9 @@ There is no build system, no test suite and no linter.
 
 **Fork code goes in fork-owned files. Upstream's files get hooks, not features.**
 
-- Python: a new module per area (`optimizer_guard.py`), imported by `nodes.py`. A fork module must not
-  import `nodes.py`.
+- Python: a new module per area (`optimizer_guard.py`, `optimizer_backends.py`), imported by
+  `nodes.py`. A fork module must not import `nodes.py`; what it needs from the settings it reads from
+  the file itself (`stored_owner_settings`, `stored_settings`).
 - JS: a new file under `web/` named `minimax_h3_easy_f_*.js`, imported by `web/minimax_h3_easy_ui.js`.
   Do not rename or split upstream's file.
 - Every edit inside an upstream file is as small as it can be and carries a comment starting `Fork:`.
@@ -88,23 +89,75 @@ Upstream's `_normalize_prompt_optimizer_config` writes only the keys it knows, s
 are added there through `optimizer_guard.owner_settings(source)`. If a merge drops that line, the next
 save silently resets the allowlist to the default.
 
+## Optimizer backends (`optimizer_backends.py`)
+
+Upstream sends **every** optimization through `nodes._optimizer_http_json(api_url, api_key, model,
+api_format, system_prompt, user_prompt, media_parts, ...)`: the editor route, `_optimize_prompt_on_run`,
+Context Segments (whole and per segment) and `image_nodes.optimize_image_prompt`. The fork hangs off
+that one function instead of adding branches to each caller:
+
+- top of the function: a local format returns `optimizer_backends.generate_local(...)`;
+- the request: `optimizer_backends.http_call(...)` replaces upstream's `requests.post` block;
+- the result: `optimizer_backends.strip_output(_strip_optimizer_thoughts(text))`.
+
+So a new backend is a new branch in `generate_local`, and it works in all of upstream's features at
+once. `timeout_seconds` and `unload_ollama_after_optimize` are still in upstream's signature and still
+passed by its callers, but nothing reads them: the `http_timeout` and `remote_unload_after` settings
+replaced them. Other hooks: `canonical_format` / `fork_settings` in
+`_normalize_prompt_optimizer_config`, `uses_api_endpoint` / `local_settings_complete` in
+`_prompt_optimizer_settings_complete`, and `register_routes` plus the `@cancellable` decorator in
+`_register_prompt_optimizer_route`.
+
+The body of the module (everything above the "What nodes.py calls" banner) is the code from `feature`
+moved as it was, names included, so `git show feature:CLAUDE.md` still describes it line for line:
+the GGUF handler probing, `Qwen35ChatHandler` for `qwen3.5`+ and `bonsai`, the template prefix that
+switches thinking off on llama-cpp 0.4.x, `_OptimizerThinkingOverflow` and the describe headroom, the
+three ways `_strip_optimizer_output` used to leak, `_OPTIMIZER_GGUF_BUSY` and why unload is refused
+mid-run. Read that before changing any of it. What is specific to this branch:
+
+- **`media_parts` is upstream's flat list**, already shaped per format by `_optimizer_media_parts`
+  (which gives `gguf` the OpenAI `image_url` shape through its `else`). There are no per-asset items
+  and no tags, so the describe pass labels images "Attached image N" in attachment order
+  (`_attached_media_items`). Upstream sends video and audio to Gemini only; a local model sees images.
+- **Cancellation is by request id in a `ContextVar`** (`_REQUEST_ID`), set by `cancellable` from the
+  body's `request_id` and carried into the worker by `asyncio.to_thread`. `_should_stop` uses it when
+  set and `comfy.model_management.processing_interrupted` otherwise - never both, because that flag
+  can be left raised by a Cancel pressed with nothing running. The id is deliberately not forgotten
+  when a request ends: per-segment requests share one id and the ones still queued must see it.
+  Upstream's handler turns the resulting exception into a 500, so `cancellable` rewrites the answer to
+  a 409 `cancelled` when the id is in the registry.
+- **`_OPTIMIZER_GGUF_RUN_LOCK` serializes local generations.** llama-cpp is not re-entrant and
+  upstream runs segments in a thread pool (execution) or as parallel requests (editor).
+- The local answer length is the `local_max_length` setting; upstream's `max_output_tokens` is only
+  for the API formats.
+- `ollama` is not a format here. `canonical_format` reads it as `openai` and `fork_settings` turns a
+  stored `ollama` into `remote_unload_after` on. Upstream's `_unload_ollama_model` is dead code left
+  in place to keep the diff small; do not call it, and when merging upstream do not let an
+  `api_format == "ollama"` branch come back to life.
+- JS: `web/minimax_h3_easy_f_optimizer.js` owns the format list, the fork's settings keys, the dialog
+  rows (`buildForkOptimizerSettings`, which receives upstream's own row/select/switch factories), the
+  cancel call and the `⏏` button. Its constants are duplicated from `optimizer_backends.py`; the
+  server's normalization is authoritative.
+
 ## Porting status
 
-Done: route access, destination allowlist, API key handling.
+Done: route access, destination allowlist, API key handling; the `gguf` backend, thinking suppression
+and output cleanup, the two HTTP retries, `http_timeout`, cancel, `⏏` and `remote_unload_after`.
 
 Still on `feature` only, in the order planned:
-1. Optimizer backends — `gguf`, `clip` (`clip_model` file and wired encoder), cancel, `⏏` unload,
-   `http_timeout`, video frame selection with timestamps, the 1 MP image cap, thinking suppression
-   and `_strip_optimizer_output`, the JPEG retry for LM Studio.
-2. Remote unload by probing (LM Studio `/api/v1/models`, Ollama `/api/ps`) with `remote_unload_after`.
-   **Decided:** this replaces upstream's `ollama` api_format, which differs from `openai` only by the
-   unload call. `ollama` stays accepted as an alias of `openai` (upstream settings and sample workflows
-   carry it) and a stored `ollama` counts as `remote_unload_after` on. Until this is ported upstream's
-   `_unload_ollama_model` is left in place, routed through `http_request`.
+1. The `clip` format (a ComfyUI text encoder as the LLM). The `clip_model` file variant fits
+   `generate_local` directly - it already takes OpenAI-shaped parts and decodes them
+   (`_optimizer_clip_part_tensors`). The wired `optimizer_clip` input needs a node input and a path
+   through `generate`, and may not be worth carrying over; ask before porting it.
+2. Reference videos for chat APIs and local models: `_optimizer_video_still_parts`, change-based frame
+   selection with timestamps, the `video_sample` setting. The pure helpers are already in
+   `optimizer_backends.py`; the PyAV decode and the hook into `_optimizer_media_parts` are not.
+   Upstream has its own image downscale (`_optimizer_image_upload_bytes`), so the fork's 1 MP cap is
+   only needed if that proves too large for local vision models.
 3. `MiniMaxH3EasyMediaSwitch`, per-image padding, LoRA `trigger_words`, force optimize on run,
    model-name matching additions in `_has_role`.
-4. Prompt tabs (Source / Optimized fields) and the settings modal. Upstream rewrote the editor and
-   added language modes, so this is a redesign against the new editor rather than a transplant.
+4. Prompt tabs (Source / Optimized fields). Upstream rewrote the editor and added language modes, so
+   this is a redesign against the new editor rather than a transplant.
 
 ## Conventions
 

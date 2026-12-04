@@ -11,8 +11,8 @@ The earlier line of the fork (`1.0.13-modN`, branch `feature`) has more features
 but none of upstream's since 1.0.13; workflows saved with it are **not**
 compatible with this branch.
 
-Fork code lives in its own files (`optimizer_guard.py`,
-`web/minimax_h3_easy_f_guard.js`) and is hooked into upstream's files through
+Fork code lives in its own files (`optimizer_guard.py`, `optimizer_backends.py`,
+`web/minimax_h3_easy_f_*.js`) and is hooked into upstream's files through
 short calls marked `Fork:`, so that later upstream releases can be merged.
 
 ---
@@ -74,7 +74,7 @@ answer — a server-side request forgery, the finding the Comfy Registry raised
 against `ComfyUI-LLM-Widget` over the same shape of route. The fix is the same
 one: an owner-held allowlist outside every route and workflow.
 
-A request to an API backend (`openai`, `responses`, `gemini`, `ollama`) is only sent to a
+A request to an API backend (`openai`, `responses`, `gemini`) is only sent to a
 destination listed under `allowed_api_urls` in `prompt_optimizer.json`. The
 comparison is by **scheme, host and port** (the origin); the path does not
 matter, and `127.0.0.1`, `::1` and `localhost` count as the same host. The
@@ -102,10 +102,11 @@ allowed.
 - The ⚙ dialog shows the current list under the API URL field but **cannot
   change it**: whatever the settings route sends for this key is ignored, and
   saving a URL that is not on the list is refused on the spot with a `400` that
-  names the file.
+  names the file. Only the API formats are checked at save time, so a stale URL
+  left under `gguf` blocks nothing.
 - Every outbound request goes through one function that checks the destination
   again right before sending, so a check cannot be skipped by a new caller. That
-  includes upstream's Ollama unload call (`keep_alive: 0`).
+  includes the unload requests to LM Studio and Ollama.
 - HTTP redirects are not followed: a `3xx` is an error. The allowlist was
   checked against the URL asked for, not where the server points, and following
   it would send the same `Authorization` header there.
@@ -127,3 +128,176 @@ allowed.
 `web/minimax_h3_easy_ui.js`. **Restart ComfyUI and hard refresh.** If your API
 URL is not one of the defaults above, the next save and the next `✦` will tell
 you to add it to the file.
+
+---
+
+## Prompt optimization with a GGUF model
+
+**Prompt optimization settings → API format** gains a local choice:
+
+> **GGUF (local llama-cpp)**
+
+It rewrites the prompt with a GGUF model loaded through
+[llama-cpp-python](https://github.com/abetlen/llama-cpp-python), so no API URL,
+API key or network access is involved. It replaces upstream's HTTP call at the
+one place every optimization goes through, so it works wherever upstream
+optimizes: the **✦** button, **Optimize when workflow runs**, Context Segments
+(whole sequence and per segment) and H3 Image.
+
+`llama-cpp-python` is **not** installed by this node. If it is missing, the
+optimizer says so instead of failing obscurely.
+
+### Models
+
+Any `.gguf` under **`models/text_encoders`** or **`models/LLM`** is offered,
+including subfolders and any extra roots `extra_model_paths.yaml` maps to those
+keys. Files with `mmproj` in the name are listed as vision projectors instead.
+
+### Settings
+
+Selecting this format replaces the API rows with:
+
+- **GGUF model** — the file to load.
+- **Vision projector (mmproj)** — `Auto` picks the first `*mmproj*.gguf` next to
+  the model; `None` disables vision; or name a file. Only used when **Read
+  connected media** is on.
+- **Context length** — `n_ctx`, default `16384`. The Prompt Guide bundle alone
+  is roughly 18–45 KB, so a small context truncates it.
+- **GPU layers** — `n_gpu_layers`, default `-1` (all layers on the GPU).
+- **Max generated tokens** — default `1024`. This is the answer length for the
+  local model; upstream's own output budgets apply to the API formats only.
+  Raise it for long Context Segments prompts.
+- **Unload the model after use** — frees it as soon as the prompt comes back
+  instead of keeping it for the next click. A **stopped** run unloads the model
+  regardless.
+- **Describe media one at a time** — only shown while **Read connected media**
+  is on. Each attached image gets its own short vision pass, and the prompt is
+  then written from those descriptions as text. A guide-sized multimodal request
+  is one long uninterruptible prompt evaluation; this splits it into small ones.
+  If every description comes back empty, the images are attached to the prompt
+  request after all rather than writing a prompt about nothing.
+
+The model stays loaded between optimizations and is released when any of these
+settings change, or on demand with the **⏏** button.
+
+### Reasoning models
+
+The optimizer's answer becomes the H3 prompt verbatim, so thinking is always
+switched off — there is no toggle. For a turn without media the switch is set
+**inside the model's own chat template** (`enable_thinking = false`,
+`reasoning_effort = low` prepended to the GGUF's `tokenizer.chat_template`),
+which works on every llama-cpp-python build, including 0.4.x where
+`create_chat_completion` has no `chat_template_kwargs` at all. A turn with media
+goes through a vision chat handler chosen from the filename and constructed with
+whichever switch its class declares. `qwen3.5` and later — and names containing
+`bonsai`, which are ternary quantizations of Qwen3.6 / 3.8 — pick the Qwen3.5
+handler, not the Qwen3-VL one, whose template has no switch to turn.
+
+Whatever reasoning still comes back is removed: a `<think>` block, a block whose
+opening tag the template pre-opened (only the closing tag is in the answer), and
+Gemma's / Harmony's channel markers. A block that never closes means the model
+ran out of tokens while thinking; that is reported as such ("raise the answer
+length") instead of as an empty prompt.
+
+### Limits
+
+- Reference **videos and audio** are not shown to a GGUF model. Upstream sends
+  those to Gemini only; a chat request has no part for them.
+- llama-cpp is not re-entrant, so per-segment optimization runs its segments one
+  after another whatever the concurrency setting says.
+- **Optimize when workflow runs** loads the GGUF while the H3 models are in
+  memory. Use **Unload the model after use** on a card that cannot hold both.
+
+### Scope
+
+`optimizer_backends.py` (`generate_local` and the `_optimizer_gguf_*`
+functions), reached from `_optimizer_http_json` in `nodes.py`; the dialog rows
+in `web/minimax_h3_easy_f_optimizer.js`. **Restart ComfyUI and hard refresh.**
+
+---
+
+## API formats: reasoning, retries, timeout
+
+The request upstream sends to an API is now made by the fork
+(`optimizer_backends.http_call`), with the same payload and four differences:
+
+- **Reasoning is switched off.** OpenAI-compatible requests carry
+  `chat_template_kwargs.enable_thinking=false` and `reasoning_effort=low`
+  (llama.cpp server, vLLM, SGLang, LM Studio and Ollama read these); Gemini gets
+  `thinkingConfig.thinkingBudget=0`; the Responses API gets nothing, because it
+  rejects the chat field and keeps reasoning in separate output items anyway. An
+  endpoint that rejects the extra fields (400 / 404 / 422) is asked again
+  without them. The answer then goes through the same cleanup as the GGUF
+  format, on top of upstream's own.
+- **A rejected image format is retried as JPEG.** LM Studio answers
+  `'url' field must be a base64 encoded image` to a WebP reference — it is the
+  format it will not decode, not the encoding. The images are transcoded once
+  and the request repeated.
+- **One timeout, and it is a setting.** **Request timeout (seconds)**, 10–7200,
+  default 1200, applies to the **✦** button and to optimizing on run alike
+  (upstream uses two fixed values). A timeout is reported with a message that
+  names the setting.
+- **Redirects and destinations** are checked as described above.
+
+### Scope
+
+`optimizer_backends.py` (`http_call`, `_optimizer_http_post`,
+`_optimizer_thinking_off_payload`, `_strip_optimizer_output`).
+
+---
+
+## Unloading the model
+
+The prompt editor's toolbar carries an **⏏** button next to **✦**. It hands back
+whatever VRAM the configured optimizer backend is holding:
+
+- **GGUF** — frees this process's cached model. Refused with a message while an
+  optimization is running: closing a model llama-cpp is still generating with
+  takes the process down.
+- **OpenAI-compatible / OpenAI Responses** — asks the server to drop the
+  configured model. Which request that is, is worked out from the server itself:
+  LM Studio answers `/api/v1/models`, Ollama answers `/api/ps`, and neither has
+  the other's route. LM Studio is then told `/api/v1/models/unload`, Ollama is
+  asked for a generation with `keep_alive: 0`. A plain OpenAI-compatible server
+  or a cloud endpoint has nothing of the kind and says so.
+- **Gemini native** — the button is hidden; there is nothing to free.
+
+**Unload the model after optimizing (LM Studio / Ollama)** in the settings does
+the same thing automatically after every optimization, from the button and from
+a workflow run alike. It is off by default and can never fail an optimization:
+the prompt is already in hand when it runs.
+
+**This replaces upstream's `Ollama` API format**, which differs from
+OpenAI-compatible only by that unload call and covers Ollama alone. Ollama is
+used through **OpenAI-compatible**, and the one switch also frees LM Studio. A
+`prompt_optimizer.json` that says `"api_format": "ollama"` is read as `openai`
+with the switch on (or off, if `unload_ollama_after_optimize` was off).
+
+### Scope
+
+`optimizer_backends.py` (`_optimizer_remote_unload`, `canonical_format`,
+`fork_settings`, the `prompt_optimizer_unload` route);
+`web/minimax_h3_easy_f_optimizer.js`.
+
+---
+
+## Stopping a running optimization
+
+Upstream's stop button in the status strip only aborts the browser's request.
+It now also tells the server (`POST /minimax_h3_easy/prompt_optimize_cancel`
+with the run's id):
+
+- **GGUF** — generation stops between tokens and the model is unloaded, so the
+  VRAM comes back. Loading the model and evaluating the prompt cannot be
+  interrupted; a stop pressed then takes effect at the first token.
+- **API formats** — a request in flight cannot be interrupted and may still be
+  billed; its answer is discarded.
+
+Per-segment optimization sends its segments under one id, so one stop ends all
+of them, including those still waiting for the model. During a workflow run
+there is no id and ComfyUI's own Cancel applies.
+
+### Scope
+
+`optimizer_backends.py` (`cancellable`, the cancel registry);
+`cancelPromptOptimization` in `web/minimax_h3_easy_ui.js`.

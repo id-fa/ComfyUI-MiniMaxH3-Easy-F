@@ -1,6 +1,19 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { callPromptOptimizerRoute, rememberPromptOptimizerToken } from "./minimax_h3_easy_f_guard.js";
+import {
+    FORK_OPTIMIZER_DEFAULTS,
+    FORK_OPTIMIZER_TEXT,
+    buildForkOptimizerSettings,
+    cancelPromptOptimizerRequest,
+    forkOptimizerFormat,
+    isLocalOptimizerFormat,
+    localOptimizerConfigured,
+    makePromptOptimizerUnloadButton,
+    newPromptOptimizerRequestId,
+    normalizeForkOptimizerSettings,
+    syncPromptOptimizerUnloadButton,
+} from "./minimax_h3_easy_f_optimizer.js";
 
 const NODE_CLASS = "MiniMaxH3Easy";
 const IMAGE_CLASS = "MiniMaxH3EasyImage";
@@ -37,6 +50,8 @@ const PROMPT_OPTIMIZER_SETTINGS_DEFAULTS = Object.freeze({
     read_media: false,
     optimize_on_run: false,
     unload_ollama_after_optimize: true,
+    // Fork: the settings optimizer_backends.py owns.
+    ...FORK_OPTIMIZER_DEFAULTS,
     // Fork: server-owned and display only. The key itself never reaches the
     // editor, and the allowlist is hand-edited in prompt_optimizer.json.
     api_key_set: false,
@@ -336,7 +351,9 @@ const OPTION_DEFS = {
         openai: ZH_BROWSER ? "OpenAI \u517c\u5bb9" : "OpenAI Compatible",
         responses: "OpenAI Responses",
         gemini: ZH_BROWSER ? "Gemini \u539f\u751f" : "Gemini Native",
-        ollama: "Ollama",
+        // Fork: upstream's `ollama` is read as `openai` (its unload became the
+        // "unload after optimizing" switch); `gguf` is a model loaded locally.
+        gguf: FORK_OPTIMIZER_TEXT.formatGguf,
     },
     prompt_optimizer_scene_guide: {
         none: ZH_BROWSER ? "\u901a\u7528" : "General only",
@@ -5089,8 +5106,8 @@ function togglePromptView(node) {
 
 function normalizePromptOptimizerSettings(value) {
     const source = value && typeof value === "object" ? value : {};
-    const requestedFormat = String(source.api_format || "openai").toLowerCase();
-    const apiFormat = ["openai", "responses", "gemini", "ollama"].includes(requestedFormat) ? requestedFormat : "openai";
+    // Fork: the format list lives with the backends.
+    const apiFormat = forkOptimizerFormat(source.api_format);
     const requestedLanguage = String(source.language || "en").toLowerCase();
     const language = ["en", "zh"].includes(requestedLanguage) ? requestedLanguage : "en";
     const rawGuideMap = source.prompt_guide_by_language && typeof source.prompt_guide_by_language === "object"
@@ -5111,6 +5128,7 @@ function normalizePromptOptimizerSettings(value) {
         read_media: asBoolean(source.read_media, false),
         optimize_on_run: asBoolean(source.optimize_on_run, false),
         unload_ollama_after_optimize: asBoolean(source.unload_ollama_after_optimize, true),
+        ...normalizeForkOptimizerSettings(source),
         api_key_set: asBoolean(source.api_key_set, false),
         allowed_api_urls: Array.isArray(source.allowed_api_urls)
             ? source.allowed_api_urls.map((item) => String(item || "").trim()).filter(Boolean)
@@ -5436,33 +5454,44 @@ async function openPromptOptimizerSettings(node) {
     const optimizeOnRunText = document.createElement("span");
     optimizeOnRunText.textContent = TEXT.optimizeOnRun;
     optimizeOnRunLabel.append(optimizeOnRunText, optimizeOnRun);
-    const ollamaUnloadLabel = document.createElement("div");
-    ollamaUnloadLabel.className = "h3-optimizer-settings-check";
-    const ollamaUnload = makePromptOptimizerSwitch(promptOptimizerSettingsCache.unload_ollama_after_optimize);
-    ollamaUnload.setAttribute("aria-label", TEXT.unloadOllamaAfterOptimize);
-    const ollamaUnloadText = document.createElement("span");
-    ollamaUnloadText.textContent = TEXT.unloadOllamaAfterOptimize;
-    ollamaUnloadLabel.append(ollamaUnloadText, ollamaUnload);
-    const syncOllamaUnloadVisibility = () => {
-        ollamaUnloadLabel.hidden = apiFormat.value !== "ollama";
-    };
-    apiFormat.addEventListener("change", syncOllamaUnloadVisibility);
-    syncOllamaUnloadVisibility();
-    form.append(
-        ...(imageTask ? [] : [makePromptOptimizerSettingsPair(TEXT.promptLanguage, promptLanguage, TEXT.promptGuide, promptGuide)]),
-        makePromptOptimizerSettingsRow(TEXT.apiFormat, apiFormat),
-        makePromptOptimizerSettingsRow(TEXT.apiUrl, apiUrl),
-        apiUrlHint,
-        makePromptOptimizerSettingsRow(TEXT.apiKey, apiKey),
-        makePromptOptimizerSettingsRow(TEXT.apiModel, model),
-        readMediaLabel,
-        optimizeOnRunLabel,
-        ollamaUnloadLabel,
-    );
-
+    // Fork: upstream's Ollama switch is gone with the `ollama` format; the rows
+    // for the timeout, the GGUF model and the unload switches come from
+    // minimax_h3_easy_f_optimizer.js, which also hides the API rows for GGUF.
     const error = document.createElement("div");
     error.className = "h3-optimizer-settings-error";
     error.hidden = true;
+    const apiUrlRow = makePromptOptimizerSettingsRow(TEXT.apiUrl, apiUrl);
+    const apiKeyRow = makePromptOptimizerSettingsRow(TEXT.apiKey, apiKey);
+    const modelRow = makePromptOptimizerSettingsRow(TEXT.apiModel, model);
+    const forkSettings = buildForkOptimizerSettings({
+        settings: promptOptimizerSettingsCache,
+        apiFormat,
+        ui: {
+            makeRow: makePromptOptimizerSettingsRow,
+            makeSelect: makePromptOptimizerSelect,
+            makeSwitch: makePromptOptimizerSwitch,
+        },
+        apiRows: [apiUrlRow, apiUrlHint, apiKeyRow, modelRow],
+        readMedia,
+        onError: (catalogError) => {
+            error.textContent = String(catalogError?.message || catalogError);
+            error.hidden = false;
+        },
+    });
+    form.append(
+        ...(imageTask ? [] : [makePromptOptimizerSettingsPair(TEXT.promptLanguage, promptLanguage, TEXT.promptGuide, promptGuide)]),
+        makePromptOptimizerSettingsRow(TEXT.apiFormat, apiFormat),
+        apiUrlRow,
+        apiUrlHint,
+        apiKeyRow,
+        modelRow,
+        ...forkSettings.top,
+        readMediaLabel,
+        optimizeOnRunLabel,
+        ...forkSettings.bottom,
+    );
+    forkSettings.sync();
+
     const saveButton = document.createElement("button");
     saveButton.type = "submit";
     saveButton.className = "h3-optimizer-settings-button is-header";
@@ -5509,7 +5538,8 @@ async function openPromptOptimizerSettings(node) {
                 prompt_guide_by_language: imageTask ? promptOptimizerSettingsCache.prompt_guide_by_language : selectedGuides,
                 read_media: readMedia.checked,
                 optimize_on_run: optimizeOnRun.checked,
-                unload_ollama_after_optimize: ollamaUnload.checked,
+                unload_ollama_after_optimize: promptOptimizerSettingsCache.unload_ollama_after_optimize,
+                ...forkSettings.values(),
             }, promptOptimizerSettingsCache.api_key_set && !apiKeyTouched);
             notifyPromptOptimizer(TEXT.settingsSaved, "success");
             close();
@@ -5534,6 +5564,9 @@ function promptOptimizerApiKeyRequired(apiFormat) {
 }
 
 function promptOptimizerConfigured(state) {
+    // Fork: a local format needs its model file, not a URL.
+    const local = localOptimizerConfigured(state);
+    if (local !== null) return local;
     return Boolean(
         state?.api_url?.trim()
         && state?.model?.trim()
@@ -5684,6 +5717,9 @@ function clearPromptOptimizerStatusTimers(node) {
 
 function cancelPromptOptimization(node) {
     if (!node?.__h3OptimizerPending) return;
+    // Fork: aborting the fetch only frees the editor. Tell the server too, so
+    // a local model stops generating and gives its VRAM back.
+    cancelPromptOptimizerRequest(node.__h3OptimizerServerRequestId);
     node.__h3OptimizerRequestId = null;
     node.__h3OptimizerAbortController?.abort?.();
     node.__h3OptimizerAbortController = null;
@@ -5742,6 +5778,8 @@ function syncPromptOptimizerButton(node) {
     button.classList.toggle("is-external", external);
     button.setAttribute("aria-disabled", external ? "true" : "false");
     button.disabled = pending || external;
+    // Fork: the unload button sits next to it.
+    syncPromptOptimizerUnloadButton(node.__h3PromptUnloadButton, state, pending);
     const editor = node?.__h3Editor;
     const wrap = node?.__h3EditorWrap;
     if (editor) {
@@ -5879,7 +5917,8 @@ async function optimizePromptFromEditor(node) {
     }
     const state = promptOptimizerState(node);
     if (!promptOptimizerConfigured(state)) {
-        notifyPromptOptimizer(TEXT.optimizerMissing);
+        // Fork: name the setting that is actually missing.
+        notifyPromptOptimizer(isLocalOptimizerFormat(state.api_format) ? FORK_OPTIMIZER_TEXT.ggufMissing : TEXT.optimizerMissing);
         return;
     }
     const currentPrompt = promptTextForOptimizer(node);
@@ -5896,6 +5935,9 @@ async function optimizePromptFromEditor(node) {
     let selectedVideoPlan = null;
     const requestId = Symbol("h3-prompt-optimizer");
     const abortController = new AbortController();
+    // Fork: the id the server knows this run by. Per-segment requests share
+    // it, so one cancel stops all of them.
+    node.__h3OptimizerServerRequestId = newPromptOptimizerRequestId();
     node.__h3OptimizerRequestId = requestId;
     node.__h3OptimizerAbortController = abortController;
     node.__h3OptimizerPending = true;
@@ -5930,6 +5972,7 @@ async function optimizePromptFromEditor(node) {
             media_counts: mediaCounts,
             resources,
             optimizer_mode: optimizerMode,
+            request_id: node.__h3OptimizerServerRequestId,
         };
         if (isImageNode(node)) {
             commonPayload.task = "h3_image";
@@ -6589,7 +6632,10 @@ function ensurePromptEditor(node) {
         event.stopPropagation();
         optimizePromptFromEditor(node);
     });
-    editorTools.append(optimizeButton, viewButton);
+    // Fork: frees the optimizer's model (local GGUF, or LM Studio / Ollama).
+    const unloadButton = makePromptOptimizerUnloadButton(notifyPromptOptimizer);
+    node.__h3PromptUnloadButton = unloadButton;
+    editorTools.append(optimizeButton, unloadButton, viewButton);
     editor.addEventListener("beforeinput", (event) => {
         if (isRawPromptMode(node)) {
             node.__h3DialogueHashHandled = false;
@@ -9074,6 +9120,7 @@ function install() {
       .h3-optimizer-settings-switch.is-on .h3-optimizer-settings-switch-thumb { background: #969ca5; }
       .h3-optimizer-settings-switch.is-on .h3-optimizer-settings-switch-thumb { transform: translateX(18px); }
       .h3-optimizer-settings-switch:focus-visible { outline: 2px solid var(--h3-settings-accent); outline-offset: 3px; border-radius: 12px; }
+      .h3-prompt-editor-tool[hidden], .h3-optimizer-settings-row[hidden], .h3-optimizer-settings-check[hidden], .h3-optimizer-settings-hint[hidden] { display: none !important; }
       .h3-optimizer-settings-hint { min-width: 0; margin: -6px 0 2px; opacity: 0.65; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
       .h3-optimizer-settings-error { margin: -3px 20px 2px; color: #f28b82; font-size: 12px; line-height: 1.5; }
       .h3-optimizer-settings-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 0 20px 14px; }

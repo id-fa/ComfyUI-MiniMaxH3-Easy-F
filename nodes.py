@@ -55,7 +55,7 @@ from comfy_api.latest import InputImpl, Types
 from comfy_execution.graph_utils import ExecutionBlocker
 from comfy_extras import nodes_audio, nodes_custom_sampler
 from comfy_extras import nodes_minimax_h3 as h3
-from . import optimizer_guard
+from . import optimizer_backends, optimizer_guard
 from .h3_latent_upscaler import MiniMaxH3EasyLatentUpscaler3D, scan_models as scan_latent_upscaler_models
 from .sampling_strategies import (
     SAMPLING_PLAN_TYPE,
@@ -317,6 +317,8 @@ PROMPT_OPTIMIZER_CONFIG_DEFAULTS = {
     "read_media": False,
     "optimize_on_run": False,
     "unload_ollama_after_optimize": True,
+    # Fork: the backends' own settings, see optimizer_backends.py.
+    **optimizer_backends.fork_settings(None),
     # Fork: hand-edited only, see optimizer_guard.py.
     **optimizer_guard.owner_settings(None),
 }
@@ -680,9 +682,9 @@ def _prompt_optimizer_config_path() -> str:
 
 def _normalize_prompt_optimizer_config(value: Mapping[str, Any] | None) -> dict[str, Any]:
     source = value if isinstance(value, Mapping) else {}
-    api_format = str(source.get("api_format") or "openai").strip().lower()
-    if api_format not in {"openai", "responses", "gemini", "ollama"}:
-        api_format = "openai"
+    # Fork: adds `gguf`, and reads upstream's `ollama` as `openai` (its unload
+    # is `remote_unload_after`, which probes for the server instead).
+    api_format = optimizer_backends.canonical_format(source)
     read_media = source.get("read_media", False)
     if isinstance(read_media, str):
         read_media = read_media.strip().lower() in {"1", "true", "yes", "on"}
@@ -703,6 +705,7 @@ def _normalize_prompt_optimizer_config(value: Mapping[str, Any] | None) -> dict[
         "read_media": bool(read_media),
         "optimize_on_run": bool(optimize_on_run),
         "unload_ollama_after_optimize": bool(unload_ollama_after_optimize),
+        **optimizer_backends.fork_settings(source),
         **optimizer_guard.owner_settings(source),
     }
 
@@ -712,6 +715,9 @@ def _prompt_optimizer_api_key_required(api_format: str) -> bool:
 
 
 def _prompt_optimizer_settings_complete(api_url: str, api_key: str, model: str, api_format: str) -> bool:
+    # Fork: a local backend has no URL, key or remote model name to require.
+    if not optimizer_backends.uses_api_endpoint(api_format):
+        return optimizer_backends.local_settings_complete(api_format)
     return bool(
         str(api_url or "").strip()
         and str(model or "").strip()
@@ -769,7 +775,9 @@ def _update_prompt_optimizer_config(payload: Mapping[str, Any]) -> dict[str, Any
             optimizer_guard.merge_update(payload, _read_prompt_optimizer_config())
         )
         # Refuse the URL at save time so the dialog says why, not the next run.
-        if normalized["api_url"]:
+        # Only for the formats that use it: a stale URL under `gguf` is nobody's
+        # problem and must not block saving the rest.
+        if normalized["api_url"] and optimizer_backends.uses_api_endpoint(normalized["api_format"]):
             optimizer_guard.check_destination(_normalize_optimizer_base_url(normalized["api_url"]))
         return _write_prompt_optimizer_config(normalized)
 
@@ -1035,6 +1043,9 @@ def _optimizer_http_json(
     unload_ollama_after_optimize: bool = True,
     max_output_tokens: int = PROMPT_OPTIMIZER_MAX_OUTPUT_TOKENS,
 ) -> str:
+    # Fork: a model this process loads itself answers instead of a server.
+    if not optimizer_backends.uses_api_endpoint(api_format):
+        return optimizer_backends.generate_local(api_format, system_prompt, user_prompt, media_parts)
     url = _normalize_optimizer_url(api_url, api_format, model)
     api_key = str(api_key or "").strip()
     media_parts = list(media_parts or [])
@@ -1083,31 +1094,12 @@ def _optimizer_http_json(
         else:
             content = user_prompt
         payload = {"model": model, "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": content}], "stream": False, "temperature": 0.35, "max_tokens": output_budget}
-    # Fork: checked out here because the `except ValueError` below would report
-    # a refused destination as invalid JSON. `http_request` checks again.
-    optimizer_guard.check_destination(url)
-    try:
-        response = optimizer_guard.http_request(
-            "POST",
-            url,
-            timeout_seconds,
-            json=payload,
-            headers=headers,
-        )
-        response.raise_for_status()
-        data = response.json()
-    except requests.HTTPError as exc:
-        response = exc.response
-        status_code = response.status_code if response is not None else "unknown"
-        detail = response.text if response is not None else str(exc)
-        raise RuntimeError(f"Prompt optimization API error ({status_code}): {detail[:1000]}") from exc
-    except requests.RequestException as exc:
-        raise RuntimeError(f"Prompt optimization request failed: {exc}") from exc
-    except ValueError as exc:
-        raise RuntimeError("Prompt optimization API returned invalid JSON") from exc
-    finally:
-        if api_format == "ollama" and unload_ollama_after_optimize:
-            _unload_ollama_model(api_url, model, timeout_seconds)
+    # Fork: the request itself is optimizer_backends.http_call - reasoning
+    # switched off, the retries, the `http_timeout` setting (which replaces
+    # `timeout_seconds` for every caller) and the unload afterwards (which
+    # replaces `unload_ollama_after_optimize`). Every request it sends goes
+    # through optimizer_guard.http_request.
+    data = optimizer_backends.http_call(url, headers, payload, api_format, api_url, api_key, model)
     if api_format == "gemini":
         candidates = data.get("candidates") if isinstance(data, dict) else None
         if not isinstance(candidates, list) or not candidates:
@@ -1136,7 +1128,9 @@ def _optimizer_http_json(
         # reasoning_content / thinking are separate fields on reasoning-capable
         # OpenAI-compatible and Ollama responses. Only use visible content.
         text = _optimizer_chat_content_text(message.get("content", ""))
-    text = _strip_optimizer_thoughts(text)
+    # Fork: also the reasoning shapes upstream's cleanup leaves in (a block the
+    # template pre-opened, Gemma's and Harmony's channel markers).
+    text = optimizer_backends.strip_output(_strip_optimizer_thoughts(text))
     if not text:
         raise RuntimeError("Prompt optimization API returned an empty response")
     return text
@@ -2214,7 +2208,11 @@ def _register_prompt_optimizer_route() -> bool:
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
 
+    # Fork: the model list, cancel and unload routes.
+    optimizer_backends.register_routes(routes)
+
     @routes.post("/minimax_h3_easy/prompt_optimize")
+    @optimizer_backends.cancellable
     async def _prompt_optimize(request):
         denied = optimizer_guard.refusal(request)
         if denied is not None:
@@ -2238,7 +2236,7 @@ def _register_prompt_optimizer_route() -> bool:
             optimizer_mode = MODE_DIGITAL_HUMAN if mode == MODE_SEGMENTS and audio_mode == CONTEXT_AUDIO_DIGITAL_HUMAN else mode
             scene_guide = str(payload.get("scene_guide") or "none")
             seconds = min(MAX_SECONDS, max(MIN_SECONDS, float(payload.get("seconds") or 5.0)))
-            if api_format not in {"openai", "responses", "gemini", "ollama"}:
+            if api_format not in optimizer_backends.OPTIMIZER_FORMATS:
                 return web.json_response({"ok": False, "error": "Unsupported API format"}, status=400)
             if not prompt.strip() or not _prompt_optimizer_settings_complete(api_url, api_key, model, api_format):
                 return web.json_response({"ok": False, "error": "Prompt optimization settings are incomplete"}, status=400)
