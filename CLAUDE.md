@@ -188,12 +188,52 @@ the `MiniMaxH3EasyMediaSwitch` node in front of either bundle source.
 - `nodes_fork.py` imports `nodes.py` (as upstream's `image_nodes.py` does) and is registered from
   `__init__.py`; `nodes.py` never imports it.
 
+## Trigger words and per-image padding (`conditioning_extras.py`, `web/minimax_h3_easy_f_fit.js`)
+
+Both hook into `MiniMaxH3Easy.generate` only - not the Selected Video Context subclass's own
+`generate`, not Context Segments, not H3 Image.
+
+- **Trigger words** are inserted right after `prompt = optimization.prompt` and the untouched prompt is
+  kept as `reported_prompt` for the `auto_optimized_prompt` ui payload. Keep it that way: an
+  optimizer that saw the words could reword or drop them, and a trigger reported back to the editor
+  outlives the LoRA it belonged to. They go in before `_resolve_reference_prompt`, which is harmless
+  because they are only prepended.
+- **Padding has no node widgets on purpose.** `feature` had three combo widgets; upstream now restores
+  widget values by position for three node variants (`repairConfiguredWidgetValues`), and the node's
+  height is managed around a flexible DOM editor. The control is a toolbar button with a popover
+  appended to `document.body`, which touches neither. Do not turn it back into widgets.
+- Settings live in `node.properties["minimax_h3_media_fit"]`, keyed by the image's source
+  (`source_id:source_slot`, or `file:<name>` for a Media Loader) so they follow the image through
+  reordering and the keyframe-role swap.
+- Transport is the hidden `media_fit_N` / `media_align_N` inputs, where N is `_MediaInput.input_index`
+  - the same number `media_N`, a bridge's `pack` and a loader's `mediaIndex` use. `applyMediaFitToPrompt`
+  is called in the `graphToPrompt` patch with `promptLinks`, the list this prompt's media was really
+  numbered from (muted sources already dropped). `isTransportInputName` includes them through
+  `isMediaFitTransportInputName`, or their sockets would show.
+- There is no transparent fill and there cannot be one: keyframes and references both go through a
+  3-channel VAE with no mask. In reference mode nothing is ever cropped - the image is grown to the
+  canvas ratio (`padded_reference_size`), sized by the usual `_reference_aligned_size` /
+  `_original_reference_size`, and `fit_image` does the contain + fill into that target.
+- `_MiniMaxH3KeyframeSource` carries `fit` / `align` because the second-pass node re-frames the source
+  at another resolution. Upstream's segment code reads `.image` from those sources with its own centre
+  crop and ignores them.
+
+## Testing the frontend
+
+`web/*.js` can be exercised in a real browser without touching the user's install: start a second
+ComfyUI from the same venv with `--base-directory <scratch>` (containing a `custom_nodes/<name>`
+junction to this working tree), `--port 8199 --cpu --database-url sqlite:///:memory:`, and drive it
+with the browser tools: build a graph with `LiteGraph.createNode`, read `app.graphToPrompt()`, click
+the fork's buttons. Wait a few seconds after load before building the graph - the default workflow
+loads late and replaces it. That instance writes its own `prompt_optimizer.json` into the working tree
+(gitignored); delete it afterwards.
+
 ## Porting status
 
 Done: route access, destination allowlist, API key handling; the `gguf` and `clip` backends, thinking
 suppression and output cleanup, the two HTTP retries, `http_timeout`, cancel, `⏏`,
 `remote_unload_after`, reference videos as sampled stills (`video_sample`), `@` mentions through a
-Media Bridge, and the Media Switch node. The 1 MP image cap is
+Media Bridge, the Media Switch node, LoRA trigger words, and per-image padding. The 1 MP image cap is
 applied for the text encoder only; upstream's own downscale (`_optimizer_image_upload_bytes`) covers
 the rest.
 
@@ -201,11 +241,10 @@ the rest.
 `clip_model` file variant of the `clip` format was ported. Do not bring the wired input back.
 
 Still on `feature` only, in the order planned:
-1. Per-image padding and LoRA `trigger_words` (in progress). `_has_role` needed nothing: upstream
-   already has it. **Force optimize on run moves to item 2**: it sends the *Source* field so a run
-   never optimizes its own previous output, and without the Source / Optimized pair there is nothing
-   to send.
-2. Prompt tabs (Source / Optimized fields). Upstream rewrote the editor and added language modes, so
+1. Prompt tabs (Source / Optimized fields), and with them **Force optimize on run**: it sends the
+   *Source* field so a run never optimizes its own previous output, and without the Source / Optimized
+   pair there is nothing to send. (`_has_role` needed nothing: upstream already has it.)
+   Prompt tabs: Upstream rewrote the editor and added language modes, so
    this is a redesign against the new editor rather than a transplant. Port the tab strip CSS from the
    tip of `feature`, where the tab labels were enlarged at the user's request (9px was too small).
 

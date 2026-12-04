@@ -461,3 +461,77 @@ bundle.
 `resolveMediaBundleSource`), called from `mentionOptions`,
 `promptOptimizerResources` and the `graphToPrompt` patch in
 `web/minimax_h3_easy_ui.js`. **Restart ComfyUI and hard refresh.**
+
+---
+
+## LoRA trigger words
+
+The main node (**MiniMax H3 Easy**) has an optional socket-only input,
+**LoRA trigger words**: a string of comma- or newline-separated words, typically
+wired from a LoRA loader that outputs them.
+
+- Words the prompt does not already contain are **prepended** to it, the
+  position LoRA captions train on. A word the prompt already spells out (whole
+  phrase, case-insensitive) is left where the user put it.
+- They go in **after every optimizer pass**, right before the prompt is
+  conditioned on. An optimizer that saw them could reword or drop them.
+- They are **never written back to the editor**. When "Optimize when workflow
+  runs" reports the optimized prompt to the node, it reports it without the
+  trigger words: a trigger baked into the saved prompt would outlive the LoRA it
+  belonged to.
+
+Only the main node has the input. Context Segments, Selected Video Context and
+H3 Image do not.
+
+### Scope
+
+`conditioning_extras.py` (`insert_trigger_words`), called from
+`MiniMaxH3Easy.generate` in `nodes.py`.
+
+---
+
+## Padding images that do not match the video's aspect ratio
+
+By default an image whose shape differs from the video is **cropped** to the
+frame when it is a first / last frame, and **re-framed by the model** when it is
+a reference image. Either can cut off what the image was chosen for. Each
+connected image can instead be padded out to the video's aspect ratio.
+
+The **▣** button in the prompt editor's toolbar opens a small panel listing the
+connected images, each with two choices:
+
+- **Fit** - *No padding* (upstream's behaviour), *Fit whole image (black bars)*,
+  or *Fit whole image (blurred edges)*, where the border pixels are stretched
+  outward and blurred and the image is pasted back sharp on top.
+- **Position** - where the image sits in the frame, nine positions from top left
+  to bottom right. Only meaningful once there is free space, so it is disabled
+  for an unpadded image.
+
+The button is highlighted while any connected image is padded.
+
+Things to know:
+
+- **There is no transparent fill.** First/last frames and references both go
+  through a 3-channel VAE with no mask, so the model sees the bars as part of
+  the picture. The blurred fill is usually the less intrusive of the two.
+- **First / last frames:** the whole image is contained in the frame instead of
+  covering it. The setting belongs to the image, so it follows it when
+  *First/last frame setup* swaps the frames, and the second-pass conditioning
+  node re-frames the image the same way at its own resolution.
+- **Reference images:** nothing was cropped here to begin with. A padded
+  reference is grown to the video's aspect ratio first and then sized by
+  *Reference size* as usual, so the image itself is still scaled uniformly.
+- The settings are stored on the node, keyed by the image's source rather than
+  its position, so reordering the links keeps each image's setting. They work
+  for images wired directly, through a Media Bridge or Media Switch, and from a
+  Media Loader.
+
+Only the main node supports it; the button is hidden on Context Segments,
+Selected Video Context and H3 Image.
+
+### Scope
+
+`conditioning_extras.py` (`fit_image`, `media_fit_settings`, `keyframe_fits`,
+`padded_reference_size`), used by `_empty_image_conditioning`,
+`_reference_conditioning` and the second-pass node in `nodes.py`;
+`web/minimax_h3_easy_f_fit.js`. **Restart ComfyUI and hard refresh.**

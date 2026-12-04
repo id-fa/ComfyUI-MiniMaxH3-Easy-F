@@ -21,6 +21,13 @@ import {
     mediaBundleSourceOf,
     watchMediaBundle,
 } from "./minimax_h3_easy_f_media.js";
+import {
+    applyMediaFitToPrompt,
+    configureForkMediaFit,
+    isMediaFitTransportInputName,
+    makeMediaFitButton,
+    syncMediaFitButton,
+} from "./minimax_h3_easy_f_fit.js";
 
 // Fork: minimax_h3_easy_f_media.js resolves what is behind a Media Bridge or a
 // Media Switch, and needs these from this file (function declarations, so they
@@ -37,6 +44,16 @@ configureForkMedia({
     mediaLoaderMentionOptions,
     requestMentionPreviewRefresh,
     setLocalizedSlotLabel,
+});
+// Fork: per-image padding (minimax_h3_easy_f_fit.js). The server reads it for
+// the main node only.
+configureForkMediaFit({
+    isMediaLoader,
+    mediaLoaderMentionOptions,
+    sourceFilename,
+    truncateMentionLabel,
+    supportsMediaFit: (node) => isTarget(node) && !isImageNode(node)
+        && !isContextSegmentsNode(node) && !isSelectedVideoContextNode(node),
 });
 
 const NODE_CLASS = "MiniMaxH3Easy";
@@ -1189,6 +1206,8 @@ function localizeNodeInstance(node) {
     }
     for (const input of node.inputs || []) {
         if (input.name === "h3_bundle") setLocalizedSlotLabel(input, TEXT.bundle);
+        // Fork: the socket-only LoRA trigger words input.
+        if (input.name === "trigger_words") setLocalizedSlotLabel(input, ZH_BROWSER ? "LoRA 触发词" : "LoRA trigger words");
         if (input.name === "h3_image_bundle") setLocalizedSlotLabel(input, ZH_BROWSER ? "H3 \u56fe\u7247\u6a21\u578b\u7ec4\u5408" : "H3 image bundle");
         if (input.name === "media") setLocalizedSlotLabel(input, isImageNode(node) ? (ZH_BROWSER ? "\u53c2\u8003\u56fe\u7247" : "Reference images") : TEXT.inputMedia);
         if (input.name === "selected_video") setLocalizedSlotLabel(input, TEXT.selectedVideoInput);
@@ -2883,16 +2902,17 @@ function patchGraphToPrompt() {
             const promptLinkId = promptInput?.link;
             const existingPromptLink = promptNode.inputs.prompt;
             const hasPromptConnection = promptLinkId != null || Array.isArray(existingPromptLink);
+            // Fork: a bridged node emits no `media_N`, but its mentions still
+            // have to resolve - against the bundle the bridge packs, whose
+            // items are numbered in this same order. A source the prompt no
+            // longer holds (muted, bypassed) reaches `pack` as nothing and
+            // shifts the rest down, which dropping it here reproduces.
+            const promptLinks = mediaBridgeLink
+                ? effectiveMediaLinks(node).filter((link) => Boolean(output[String(link.source_id)]))
+                : runtimeLinks;
+            // Fork: per-image padding, numbered like the media it belongs to.
+            applyMediaFitToPrompt(promptNode, node, promptLinks, transportMediaLimit(node));
             if (!hasPromptConnection) {
-                // Fork: a bridged node emits no `media_N`, but its mentions
-                // still have to resolve - against the bundle the bridge packs,
-                // whose items are numbered in this same order. A source the
-                // prompt no longer holds (muted, bypassed) reaches `pack` as
-                // nothing and shifts the rest down, which dropping it here
-                // reproduces.
-                const promptLinks = mediaBridgeLink
-                    ? effectiveMediaLinks(node).filter((link) => Boolean(output[String(link.source_id)]))
-                    : runtimeLinks;
                 promptNode.inputs.prompt = buildRuntimePrompt(node, promptLinks);
             } else if (promptLinkId != null && (!Array.isArray(existingPromptLink) || existingPromptLink.length < 2)) {
                 // ComfyUI normally preserves connected widget inputs in graphToPrompt.
@@ -3322,6 +3342,8 @@ function refreshMentionPreviews() {
         const options = mentionOptions(node);
         const loaderOptions = mediaLoaderReferenceOptions(node);
         const chipOptions = loaderOptions || options;
+        // Fork: the padding button lights up for the images connected now.
+        syncMediaFitButton(node);
         const currentMode = referenceMentionMode(node);
         for (const chip of node.__h3Editor?.querySelectorAll?.(".h3-mention-chip") || []) {
             const sourceId = chip.dataset.sourceId ? Number(chip.dataset.sourceId) : null;
@@ -6671,7 +6693,8 @@ function ensurePromptEditor(node) {
     // Fork: frees the optimizer's model (local GGUF, or LM Studio / Ollama).
     const unloadButton = makePromptOptimizerUnloadButton(notifyPromptOptimizer);
     node.__h3PromptUnloadButton = unloadButton;
-    editorTools.append(optimizeButton, unloadButton, viewButton);
+    // Fork: per-image padding.
+    editorTools.append(optimizeButton, unloadButton, makeMediaFitButton(node), viewButton);
     editor.addEventListener("beforeinput", (event) => {
         if (isRawPromptMode(node)) {
             node.__h3DialogueHashHandled = false;
@@ -7004,7 +7027,9 @@ function isTransportInputName(name) {
         || /^media_type_[0-9]+$/i.test(value)
         || value === "prompt_optimizer_resources"
         || value === "prompt_optimizer_marker"
-        || value === "prompt_optimizer_prompt_connected";
+        || value === "prompt_optimizer_prompt_connected"
+        // Fork: the hidden `media_fit_N` / `media_align_N` pairs.
+        || isMediaFitTransportInputName(value);
 }
 
 function removeInputSlot(node, index) {

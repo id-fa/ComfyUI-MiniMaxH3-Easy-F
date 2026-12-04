@@ -55,7 +55,7 @@ from comfy_api.latest import InputImpl, Types
 from comfy_execution.graph_utils import ExecutionBlocker
 from comfy_extras import nodes_audio, nodes_custom_sampler
 from comfy_extras import nodes_minimax_h3 as h3
-from . import optimizer_backends, optimizer_guard
+from . import conditioning_extras, optimizer_backends, optimizer_guard
 from .h3_latent_upscaler import MiniMaxH3EasyLatentUpscaler3D, scan_models as scan_latent_upscaler_models
 from .sampling_strategies import (
     SAMPLING_PLAN_TYPE,
@@ -2608,6 +2608,10 @@ class MiniMaxH3Bundle:
 class _MiniMaxH3KeyframeSource:
     resolved_frame_index: int
     image: torch.Tensor
+    # Fork: how the image was put on the frame, so a second pass at another
+    # resolution re-frames it the same way instead of falling back to a crop.
+    fit: str = conditioning_extras.MEDIA_FIT_NONE
+    align: str = conditioning_extras.MEDIA_ALIGN_CENTER
 
 
 @dataclass(frozen=True)
@@ -4701,23 +4705,28 @@ def bind_segment_media(text: str, items: list[_MediaInput]) -> tuple[list[_Media
     return chosen, rewritten
 
 
-def _empty_image_conditioning(bundle, prompt, width, height, length, first_frame=None, last_frame=None):
+def _empty_image_conditioning(
+    bundle, prompt, width, height, length, first_frame=None, last_frame=None,
+    first_fit=conditioning_extras.MEDIA_FIT_DEFAULT, last_fit=conditioning_extras.MEDIA_FIT_DEFAULT,
+):
+    # Fork: `first_fit` / `last_fit` are (fit, align). The default is upstream's
+    # centre crop; a pad mode contains the whole image in the frame instead.
     latent, frame_count = h3._empty_av_latent(width, height, length)
     images = []
     keyframes = []
     keyframe_sources = []
     if first_frame is not None:
         source = first_frame[:1]
-        image = h3._resize(source, width, height, "center")
+        image = conditioning_extras.fit_image(source, width, height, *first_fit)
         images.append(image)
         keyframes.append({"resolved_frame_index": 0, "image": image})
-        keyframe_sources.append(_MiniMaxH3KeyframeSource(0, source))
+        keyframe_sources.append(_MiniMaxH3KeyframeSource(0, source, *first_fit))
     if last_frame is not None:
         source = last_frame[:1]
-        image = h3._resize(source, width, height, "center")
+        image = conditioning_extras.fit_image(source, width, height, *last_fit)
         images.append(image)
         keyframes.append({"resolved_frame_index": frame_count - 1, "image": image})
-        keyframe_sources.append(_MiniMaxH3KeyframeSource(frame_count - 1, source))
+        keyframe_sources.append(_MiniMaxH3KeyframeSource(frame_count - 1, source, *last_fit))
 
     tokens = bundle.clip.tokenize(prompt, images=images)
     conditioning = bundle.clip.encode_from_tokens_scheduled(tokens)
@@ -4733,7 +4742,7 @@ def _empty_image_conditioning(bundle, prompt, width, height, length, first_frame
 
 def _reference_conditioning(
     bundle, prompt, width, height, length, ref_image_size,
-    items: list[_MediaInput], *, include_audio: bool = True,
+    items: list[_MediaInput], *, include_audio: bool = True, media_fits=None,
 ):
     latent, frame_count = h3._empty_av_latent(width, height, length)
     ref_items = []
@@ -4752,6 +4761,14 @@ def _reference_conditioning(
         if not isinstance(image, torch.Tensor) or image.ndim != 4:
             raise ValueError("Image references must be IMAGE tensors")
         image_h, image_w = image.shape[1], image.shape[2]
+        # Fork: a reference is never cropped here, but one whose shape differs
+        # from the video is re-framed by the model. Padding it out to the
+        # canvas aspect ratio first hands H3 a picture that already has the
+        # video's shape; from here on it is sized as that padded picture.
+        fit, align = (media_fits or {}).get(item.input_index, conditioning_extras.MEDIA_FIT_DEFAULT)
+        padded = fit != conditioning_extras.MEDIA_FIT_NONE
+        if padded:
+            image_w, image_h = conditioning_extras.padded_reference_size(image_w, image_h, width, height)
         size_mode = str(ref_image_size or REF_IMAGE_1K)
         if size_mode == REF_IMAGE_ORIGINAL:
             # H3 patchifies reference latents in 2x2 blocks, so their source
@@ -4759,7 +4776,9 @@ def _reference_conditioning(
             # without padding or stretching by center-cropping only the small
             # remainder; already aligned images pass through unchanged.
             target_w, target_h = _original_reference_size(image_w, image_h)
-            if target_w == image_w and target_h == image_h:
+            if padded:
+                resized = conditioning_extras.fit_image(image[:1], target_w, target_h, fit, align)
+            elif target_w == image_w and target_h == image_h:
                 resized = image[:1]
             elif image_w >= h3.CANVAS_MULTIPLE and image_h >= h3.CANVAS_MULTIPLE:
                 top = (image_h - target_h) // 2
@@ -4785,7 +4804,10 @@ def _reference_conditioning(
         # stretching is introduced before H3's internal size alignment.
         scale = min(1.0, math.sqrt(target_area / max(1, image_w * image_h)))
         target_w, target_h = _reference_aligned_size(image_w, image_h, scale)
-        resized = h3._resize(image[:1], target_w, target_h, "disabled")
+        if padded:
+            resized = conditioning_extras.fit_image(image[:1], target_w, target_h, fit, align)
+        else:
+            resized = h3._resize(image[:1], target_w, target_h, "disabled")
         ref_items.append({"type": "image", "data": resized})
         ref_blocks.append({"kind": "image", "latent_h": target_h // 16, "latent_w": target_w // 16, "latent": bundle.video_vae.encode(resized)})
         tag_by_input[item.input_index] = f"<Picture {picture_ordinal}>"
@@ -4924,8 +4946,14 @@ class MiniMaxH3Easy:
             "prompt_optimizer_resources": ("STRING", {"default": "", "hidden": True}),
             "prompt_optimizer_marker": ("STRING", {"default": "", "hidden": True}),
             "prompt_optimizer_prompt_connected": ("BOOLEAN", {"default": False, "hidden": True}),
+            # Fork: socket-only LoRA trigger words, see conditioning_extras.py.
+            "trigger_words": ("STRING", {"forceInput": True}),
         }
         for index in range(1, MAX_MEDIA + 1):
+            # Fork: per-image padding, transported like the media links are.
+            # The editor keeps the settings and sends only the padded ones.
+            optional[f"media_fit_{index}"] = ("STRING", {"default": "", "hidden": True})
+            optional[f"media_align_{index}"] = ("STRING", {"default": "", "hidden": True})
             # Transport-only inputs used by the virtual multi-wire frontend.
             # Keep them in INPUT_TYPES so ComfyUI execution can resolve the
             # linked media objects, but mark them hidden as a server-side
@@ -5029,6 +5057,11 @@ class MiniMaxH3Easy:
             bool(kwargs.get("prompt_optimizer_prompt_connected", False)),
         )
         prompt = optimization.prompt
+        # Fork: trigger words go in after the optimizer and are never reported
+        # back to the editor, so `reported_prompt` is what the ui payload gets.
+        reported_prompt = prompt
+        prompt = conditioning_extras.insert_trigger_words(prompt, kwargs.get("trigger_words"))
+        media_fits = conditioning_extras.media_fit_settings(kwargs, MAX_MEDIA)
         if mode == MODE_DIGITAL_HUMAN:
             visual_items, source_audio = _extract_digital_human_audio(items, "MiniMax H3 Easy")
             _validate_reference_media(visual_items, "MiniMax H3 Easy digital human mode")
@@ -5036,7 +5069,7 @@ class MiniMaxH3Easy:
             model = h3_bundle.model_for("ref2va")
             conditioning, latent = _reference_conditioning(
                 h3_bundle, prompt, width, height, length, ref_image_size,
-                visual_items, include_audio=False,
+                visual_items, include_audio=False, media_fits=media_fits,
             )
             audio_latent, _audio_steps = _encode_reference_audio(h3_bundle.audio_vae, source_audio)
             latent = _lock_audio_latent(latent, audio_latent)
@@ -5044,7 +5077,9 @@ class MiniMaxH3Easy:
         elif mode == MODE_REFERENCE and items:
             _validate_reference_media(items)
             model = h3_bundle.model_for("ref2va")
-            conditioning, latent = _reference_conditioning(h3_bundle, prompt, width, height, length, ref_image_size, items)
+            conditioning, latent = _reference_conditioning(
+                h3_bundle, prompt, width, height, length, ref_image_size, items, media_fits=media_fits,
+            )
             keyframe_sources = ()
         else:
             first_frame, last_frame = cls._keyframes(items, keyframe_role)
@@ -5057,6 +5092,7 @@ class MiniMaxH3Easy:
                 length,
                 first_frame,
                 last_frame,
+                *conditioning_extras.keyframe_fits(items, keyframe_role == KEYFRAME_LAST, media_fits),
             )
         context = MiniMaxH3Context(
             conditioning=conditioning,
@@ -5072,7 +5108,7 @@ class MiniMaxH3Easy:
         if optimization.marker:
             return {
                 "ui": {
-                    "auto_optimized_prompt": [prompt],
+                    "auto_optimized_prompt": [reported_prompt],
                     "auto_optimization_marker": [json.dumps(optimization.marker, sort_keys=True, separators=(",", ":"))],
                 },
                 "result": result,
@@ -7866,7 +7902,10 @@ class MiniMaxH3EasySecondPassConditioning:
         for source in h3_context.keyframe_sources:
             if not isinstance(source.image, torch.Tensor) or source.image.ndim != 4:
                 raise ValueError("The original MiniMax H3 keyframe source is unavailable; run the Easy node again")
-            resized = h3._resize(source.image[:1], target_width, target_height, "center")
+            # Fork: re-frame the way the first pass did (pad modes included).
+            resized = conditioning_extras.fit_image(
+                source.image[:1], target_width, target_height, source.fit, source.align,
+            )
             latent = h3_context.video_vae.encode(resized)
             if not isinstance(latent, torch.Tensor) or latent.ndim != 5 or latent.shape[-2:] != target_latent_shape:
                 raise ValueError(
