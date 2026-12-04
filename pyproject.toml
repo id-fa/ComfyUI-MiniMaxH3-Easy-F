@@ -1,7 +1,7 @@
 [project]
 name = "minimaxh3-easy-f"
 description = "Streamlined MiniMax H3 video generation and H3 Image generation/editing workflows for ComfyUI."
-version = "1.4.1-mod3"
+version = "1.4.1-mod4"
 license = { file = "LICENSE" }
 dependencies = ["requests", "psutil"]
 

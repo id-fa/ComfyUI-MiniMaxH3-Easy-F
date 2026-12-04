@@ -666,6 +666,146 @@ def _optimizer_still_change_scores(thumbnails: Sequence[Any]) -> list[float]:
     return scores
 
 
+def _optimizer_inline_part(mime: str, encoded: str, api_format: str) -> dict[str, Any]:
+    """One base64 asset in whatever shape this format expects.
+
+    The three HTTP formats spell the same thing three ways, and both the
+    whole-file path and the sampled-video path have to produce it, so the
+    spelling lives here rather than at either call site. Only Gemini takes a
+    mime other than an image one: the two OpenAI shapes have no part for video
+    or audio, so their callers only ever reach this with a still.
+    """
+    if api_format == OPTIMIZER_FORMAT_GEMINI:
+        return {"inlineData": {"mimeType": mime, "data": encoded}}
+    data_url = f"data:{mime};base64,{encoded}"
+    if api_format == OPTIMIZER_FORMAT_RESPONSES:
+        return {"type": "input_image", "image_url": data_url}
+    return {"type": "image_url", "image_url": {"url": data_url}}
+
+
+def _optimizer_video_still(frame, max_side: int) -> tuple[bytes, Any] | None:
+    """One decoded frame as JPEG bytes plus the thumbnail its change is scored on.
+
+    Candidates are encoded as they are decoded rather than kept as images: at
+    one per second a long reference would otherwise hold a few hundred full-size
+    bitmaps in memory only to throw most of them away.
+    """
+    try:
+        image = frame.to_image().convert("RGB")
+        longest = max(image.width, image.height)
+        if longest > max_side:
+            scale = max_side / longest
+            image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))))
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=85)
+        side = OPTIMIZER_VIDEO_SAMPLE_SCORE_SIDE
+        thumbnail = image.convert("L").resize((side, side))
+    except Exception as exc:
+        logging.warning("MiniMax H3 Easy: could not encode a sampled frame (%s).", exc)
+        return None
+    return buffer.getvalue(), thumbnail
+
+
+def _optimizer_video_still_parts(
+    path: str,
+    sample: str = OPTIMIZER_VIDEO_SAMPLE_DEFAULT,
+    max_side: int = OPTIMIZER_VIDEO_STILL_MAX_SIDE,
+    api_format: str = OPTIMIZER_FORMAT_OPENAI,
+) -> tuple[list[dict[str, Any]], list[float], float]:
+    """Sample a video file into the stills that stand in for it.
+
+    A chat completion has no video channel, so this is the only way a reference
+    video reaches the optimizer. Candidates are taken at one per second — seeked
+    rather than decoded in full, since a reference clip can be long — and the
+    `sample` budget is then spent on the first frame, the last frame and the
+    biggest changes in between. Files whose duration is unknown (or that refuse
+    to seek) fall back to a strided sequential decode.
+
+    Returns the parts, the timestamp of each one and the clip's duration. The
+    times are part of the answer rather than a detail of it: the frames are
+    deliberately not evenly spaced, so a caller that cannot say where they came
+    from leaves the model guessing at everything between them.
+    """
+    empty: tuple[list[dict[str, Any]], list[float], float] = ([], [], 0.0)
+    if not path:
+        return empty
+    try:
+        import av
+    except ImportError:
+        logging.warning("MiniMax H3 Easy: PyAV is unavailable, so reference videos cannot be sampled.")
+        return empty
+    count = _optimizer_video_sample_count(sample)
+    candidates: list[tuple[bytes, Any, float]] = []
+    try:
+        with av.open(path) as container:
+            streams = container.streams.video
+            if not streams:
+                return empty
+            stream = streams[0]
+            stream.thread_type = "AUTO"
+            duration = 0.0
+            if stream.duration and stream.time_base:
+                duration = float(stream.duration * stream.time_base)
+            elif container.duration:
+                duration = float(container.duration) / float(av.time_base)
+            if duration > 0 and stream.time_base:
+                for seconds in _optimizer_video_sample_times(duration, count):
+                    try:
+                        # Seeking lands on the keyframe before the target, so the
+                        # decode is carried forward to the frame actually asked
+                        # for: a candidate set that silently collapses onto one
+                        # keyframe per GOP has no changes left to measure.
+                        target = int(seconds / stream.time_base)
+                        container.seek(target, stream=stream)
+                        frame = None
+                        for decoded in container.decode(stream):
+                            frame = decoded
+                            if decoded.pts is None or decoded.pts >= target:
+                                break
+                    except Exception:
+                        frame = None
+                    if frame is None:
+                        continue
+                    still = _optimizer_video_still(frame, max_side)
+                    if still is not None:
+                        # The frame's own timestamp rather than the one asked
+                        # for: the decode stops at the first frame at or past
+                        # the target, which is not exactly it.
+                        actual = float(frame.pts * stream.time_base) if frame.pts is not None else seconds
+                        candidates.append((still[0], still[1], actual))
+            if not candidates:
+                container.seek(0)
+                rate = float(stream.average_rate or 0) or 24.0
+                stride = max(1, int(round(rate / OPTIMIZER_VIDEO_SAMPLE_RATE)))
+                for index, frame in enumerate(container.decode(stream)):
+                    if index % stride:
+                        continue
+                    still = _optimizer_video_still(frame, max_side)
+                    if still is not None:
+                        candidates.append((still[0], still[1], index / rate))
+                    if len(candidates) >= OPTIMIZER_VIDEO_SAMPLE_MAX_CANDIDATES:
+                        break
+    except Exception as exc:
+        logging.warning("MiniMax H3 Easy: could not sample %s for the prompt optimizer (%s).", os.path.basename(path), exc)
+        return empty
+    if not candidates:
+        return empty
+    scores = _optimizer_still_change_scores([thumbnail for _, thumbnail, _ in candidates])
+    chosen = _select_change_frames(scores, count)
+    parts = [
+        _optimizer_inline_part("image/jpeg", base64.b64encode(candidates[index][0]).decode("ascii"), api_format)
+        for index in chosen
+    ]
+    times = [candidates[index][2] for index in chosen]
+    if parts:
+        _optimizer_log(
+            "sampled %d of %d candidate frames from %s (%s)",
+            len(parts), len(candidates), os.path.basename(path),
+            " / ".join(f"{value:.1f}s" for value in times),
+        )
+    return parts, times, duration
+
+
 _OPTIMIZER_THINK_TAGS = "think|thinking|reasoning|thought|analysis"
 # Greedy on purpose: everything up to and including the LAST closing tag goes.
 # The opening tag is optional because most Qwen-family chat templates *pre-open*
@@ -1483,7 +1623,7 @@ def _optimizer_gguf_describe_each(llm, describable, gemma: bool, length: int, sh
         label = str(item.get("tag") or f"{media_type} {index}")
         parts = list(item.get("parts") or [])
         # llama-cpp has no video channel, so a clip arrives as ordered stills.
-        request = (
+        request = str(item.get("request") or "") or (
             OPTIMIZER_VIDEO_STILLS_REQUEST.format(
                 count=len(parts),
                 detail=_optimizer_video_sample_detail(item.get("times") or [], float(item.get("duration") or 0.0)),
@@ -1548,7 +1688,10 @@ def _optimizer_gguf_json(
     keep_vision: bool = False,
 ) -> str:
     """Run the prompt through a local GGUF and return the rewritten text."""
-    images = [part for part in (media_parts or []) if part.get("type") == "image_url"]
+    # Text parts stay in place: they are the notes that say which stills are
+    # one video (`video_still_parts`).
+    attached = [part for part in (media_parts or []) if part.get("type") in ("image_url", "text")]
+    images = [part for part in attached if part.get("type") == "image_url"]
     started = time.perf_counter()
     # Announced once the model resolves, so a misconfigured run reports the
     # problem instead of claiming to start. Loading has its own progress line.
@@ -1562,12 +1705,14 @@ def _optimizer_gguf_json(
     if images and not vision:
         logging.warning("MiniMax H3 Easy: no vision projector for this GGUF; optimizing from text only.")
         images = []
+    # Without images the notes describe nothing.
+    attached = attached if images else []
     gemma = _is_gemma_gguf_name(str(settings.get("gguf_model") or ""))
     user_text = f"=== CONNECTED MEDIA ===\n{context.strip()}\n\n=== USER PROMPT ===\n{user_prompt}" if context.strip() else user_prompt
     max_tokens = int(settings.get("local_max_length") or PROMPT_OPTIMIZER_CLIP_MAX_LENGTH)
     _optimizer_log("generating (max_tokens=%d, images=%d)...", max_tokens, len(images))
     try:
-        text = _optimizer_gguf_chat(llm, system_prompt, user_text, images, max_tokens, gemma, should_stop)
+        text = _optimizer_gguf_chat(llm, system_prompt, user_text, attached, max_tokens, gemma, should_stop)
     except _OptimizerCancelled:
         # Stopping hands the VRAM back. Keeping a model resident for a
         # generation the user abandoned is the opposite of what they asked for.
@@ -1698,6 +1843,7 @@ def _optimizer_clip_generate(
     sections.append(f"=== USER PROMPT ===\n{user_prompt}")
     tokens = _optimizer_clip_tokens(clip, "\n\n".join(sections), media)
     length = min(PROMPT_OPTIMIZER_CLIP_LENGTH_LIMIT, max(PROMPT_OPTIMIZER_CLIP_MIN_LENGTH, int(max_length)))
+    generate_started = time.perf_counter()
     try:
         generated = clip.generate(
             tokens,
@@ -1720,6 +1866,18 @@ def _optimizer_clip_generate(
         ) from exc
     finally:
         _optimizer_clip_after_generate()
+    # comfy's `generate` reports nothing, and it is several times slower than
+    # llama-cpp on the same weights: without this line a slow run looks hung.
+    elapsed = time.perf_counter() - generate_started
+    try:
+        produced = int(generated.shape[-1]) if hasattr(generated, "shape") else len(generated)
+    except Exception:
+        produced = 0
+    if produced > 0:
+        _optimizer_log(
+            "generated %d tokens in %.1fs (%.1f tok/s; the limit is %d)",
+            produced, elapsed, produced / max(elapsed, 1e-6), length,
+        )
     result = _strip_optimizer_output(clip.decode(generated))
     if not result:
         raise ValueError("The text encoder returned an empty prompt")
@@ -1984,7 +2142,7 @@ def _optimizer_clip_part_descriptions(
             # the content.
             _optimizer_log("  %s (%d/%d): skipped, nothing of this %s can be shown to the encoder", label, index, len(describable), media_type)
             continue
-        request = (
+        request = str(item.get("request") or "") or (
             OPTIMIZER_VIDEO_STILLS_REQUEST.format(
                 count=len(stills),
                 detail=_optimizer_video_sample_detail(item.get("times") or [], float(item.get("duration") or 0.0)),
@@ -2051,6 +2209,15 @@ def _optimizer_clip_json(
                 described, count = _optimizer_clip_part_descriptions(clip, items, max_length, should_stop)
                 if count:
                     described = _DESCRIBED_MEDIA_HEADER + described
+                if count < len(items):
+                    # An encoder file without its vision tower, for one. The
+                    # prompt writer must hear that media existed and went
+                    # unread, or it writes as if nothing had been attached.
+                    described = (described + "\n" if described else "") + (
+                        f"{len(items) - count} of the {len(items)} attached media could not be read by this "
+                        "model. Do not describe or invent their content; keep their reference tags and rely "
+                        "on the user prompt alone for them."
+                    )
                 _optimizer_log("writing the final prompt (descriptions=%d)...", count)
                 text = _optimizer_clip_generate(clip, system_prompt, user_prompt, max_length, None, described)
     except comfy.model_management.InterruptProcessingException as exc:
@@ -2150,6 +2317,11 @@ def fork_settings(source: Mapping[str, Any] | None) -> dict[str, Any]:
         "gguf_describe_media": _flag(source.get("gguf_describe_media")),
         "clip_model": str(source.get("clip_model") or "").strip(),
         "clip_unload_after": _flag(source.get("clip_unload_after")),
+        "video_sample": (
+            str(source.get("video_sample") or "").strip().lower()
+            if str(source.get("video_sample") or "").strip().lower() in OPTIMIZER_VIDEO_SAMPLES
+            else OPTIMIZER_VIDEO_SAMPLE_DEFAULT
+        ),
     }
 
 
@@ -2250,12 +2422,76 @@ _DESCRIBED_MEDIA_HEADER = (
 )
 
 
+# A reference video reaches a chat API or a local model as stills, and upstream
+# hands the backends one flat list of parts with nothing to say which belong
+# together. So the stills are preceded by a text part that says it: several
+# frames of one clip are otherwise indistinguishable from several unrelated
+# images. The fixed opening is also how `_attached_media_items` finds the group
+# again for the local backends.
+OPTIMIZER_VIDEO_NOTE_PREFIX = "[Reference video"
+OPTIMIZER_VIDEO_NOTE = (
+    OPTIMIZER_VIDEO_NOTE_PREFIX + "{label}] The next {count} images are frames sampled from this one video "
+    "{detail}. They are not separate references: read them as one clip, including the action and camera "
+    "movement they show."
+)
+_OPTIMIZER_VIDEO_NOTE_RE = re.compile(
+    re.escape(OPTIMIZER_VIDEO_NOTE_PREFIX) + r"(?P<label>[^\]]*)\] The next (?P<count>\d+) images"
+)
+_OPTIMIZER_TEXT_PART_TYPES = ("text", "input_text")
+_OPTIMIZER_IMAGE_PART_TYPES = ("image_url", "input_image")
+
+
+def video_still_parts(path: str, api_format: str, tag: str = "") -> list[dict[str, Any]]:
+    """A reference video as a note plus sampled stills, for a format with no video part.
+
+    Called from upstream's `_optimizer_media_parts` for every format but
+    Gemini, which takes the file whole. Returns [] when nothing could be
+    sampled, which leaves the video out exactly as upstream did.
+    """
+    shape = OPTIMIZER_FORMAT_RESPONSES if api_format == OPTIMIZER_FORMAT_RESPONSES else OPTIMIZER_FORMAT_OPENAI
+    stills, times, duration = _optimizer_video_still_parts(path, stored_settings()["video_sample"], api_format=shape)
+    if not stills:
+        return []
+    label = f" {tag.strip()}" if str(tag or "").strip() else ""
+    note = OPTIMIZER_VIDEO_NOTE.format(
+        label=label, count=len(stills), detail=_optimizer_video_sample_detail(times, duration),
+    )
+    text_type = "input_text" if shape == OPTIMIZER_FORMAT_RESPONSES else "text"
+    return [{"type": text_type, "text": note}, *stills]
+
+
 def _attached_media_items(media_parts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Upstream's flat list of image parts as one describable item each."""
+    """Upstream's flat list of parts as one describable item per reference.
+
+    An image is an item of its own; a video note and the stills it announces
+    are one item, which carries the note as the describe request.
+    """
     items: list[dict[str, Any]] = []
-    for part in media_parts:
-        if isinstance(part, Mapping) and part.get("type") == "image_url":
-            items.append({"type": "image", "tag": f"Attached image {len(items) + 1}", "parts": [dict(part)]})
+    images = videos = 0
+    index = 0
+    parts = [part for part in media_parts if isinstance(part, Mapping)]
+    while index < len(parts):
+        part = parts[index]
+        index += 1
+        if part.get("type") in _OPTIMIZER_TEXT_PART_TYPES:
+            match = _OPTIMIZER_VIDEO_NOTE_RE.match(str(part.get("text") or ""))
+            if not match:
+                continue
+            stills = []
+            while index < len(parts) and len(stills) < int(match.group("count")) and parts[index].get("type") == "image_url":
+                stills.append(dict(parts[index]))
+                index += 1
+            videos += 1
+            items.append({
+                "type": "video",
+                "tag": match.group("label").strip() or f"Attached video {videos}",
+                "parts": stills,
+                "sampled": True,
+                "request": "Describe this reference video. " + str(part.get("text")),
+            })
+        elif part.get("type") == "image_url":
+            images += 1
+            items.append({"type": "image", "tag": f"Attached image {images}", "parts": [dict(part)]})
     return items
 
 

@@ -201,8 +201,9 @@ length") instead of as an empty prompt.
 
 ### Limits
 
-- Reference **videos and audio** are not shown to a GGUF model. Upstream sends
-  those to Gemini only; a chat request has no part for them.
+- Reference **audio** is not shown to a GGUF model: upstream sends it to Gemini
+  only, and a chat request has no part for it. Videos arrive as sampled stills
+  (see *Reference videos for chat APIs and local models*).
 - llama-cpp is not re-entrant, so per-segment optimization runs its segments one
   after another whatever the concurrency setting says.
 - **Optimize when workflow runs** loads the GGUF while the H3 models are in
@@ -253,12 +254,20 @@ both are the same file.
 
 ### Connected media
 
-With **Read connected media** on, each attached image is described by the
-encoder in a pass of its own, and the prompt is then written from those
-descriptions as text. A text encoder has a single slot per modality, so sending
+With **Read connected media** on, each attached image - and each video, as its
+sampled stills - is described by the encoder in a pass of its own, and the
+prompt is then written from those descriptions as text. A text encoder has a single slot per modality, so sending
 a whole reference set at once is lossy; one image per pass avoids that. Images
-are shrunk to 1 MP first. Videos and audio are not shown to it (see *Limits*
-under the GGUF format).
+are shrunk to 1 MP first. Audio is not shown to it.
+
+If the encoder cannot read an asset - a text-only file without its vision
+tower, for one - the prompt is still written, but the model is told that media
+was attached and went unread, so it does not write as if there had been none.
+
+comfy's `generate` is considerably slower than llama-cpp on comparable weights
+and reports no progress. The log now states the speed of each pass
+(`generated N tokens in S s`), and the run is bounded by **Max generated
+tokens**. For routine use the GGUF format is the faster one.
 
 ### Notes
 
@@ -280,6 +289,43 @@ through the node.
 `optimizer_backends.py` (`_optimizer_clip_*`, `OPTIMIZER_CLIP_CATEGORIES`, the
 `clip_models` route); `web/minimax_h3_easy_f_optimizer.js`. **Restart ComfyUI
 and hard refresh.**
+
+---
+
+## Reference videos for chat APIs and local models
+
+Upstream shows a reference video to **Gemini** only; for every other format it is
+read from disk and then left out, because a chat request has no video part. With
+**Read connected media** on, a video now reaches **OpenAI-compatible**, **OpenAI
+Responses**, **GGUF** and **Text encoder** as sampled stills. Gemini still gets
+the file whole.
+
+- **Which frames.** One candidate per second is decoded (seeking, then decoding
+  forward to the target, since a seek only reaches the keyframe before it). The
+  **first and last** candidates are always kept, and the rest of the budget goes
+  to the candidates that changed most from the one before. Even spacing would
+  spend the whole budget on a held shot and miss the cut in the middle.
+- **How many.** **Video reference frames** in the settings, 2–12, default 4.
+- **Telling the model what it got.** The stills are preceded by a text part:
+  *"[Reference video <Video 1>] The next 4 images are frames sampled from this
+  one video at 0.0s / 5.0s / 7.0s / 8.0s of a 8.0s clip. The spacing is uneven,
+  so read the timestamps…"*. Without it several frames of one clip are
+  indistinguishable from several unrelated images, and uneven timestamps read
+  as equal steps turn a held shot and a cut into a slow continuous move.
+- **Local models.** With **Describe media one at a time** (GGUF) or the text
+  encoder format, the note and its stills are one asset and get one describe
+  pass, labelled with the video's tag.
+
+The "media parts attached" number in upstream's system prompt counts parts, so
+one video adds its stills plus the note to it.
+
+Audio references are still only sent to Gemini.
+
+### Scope
+
+`optimizer_backends.py` (`video_still_parts`, `_optimizer_video_still_parts`,
+`_select_change_frames`, `_attached_media_items`), called from
+`_optimizer_media_parts` in `nodes.py`. Needs PyAV, which ComfyUI ships.
 
 ---
 

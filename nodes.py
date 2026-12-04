@@ -1282,6 +1282,12 @@ def _optimizer_media_parts(
         media_type = str(resource.get("type") or "").lower()
         if not path or media_type not in {"image", "video", "audio"}:
             continue
+        # Fork: a format with no video part gets the clip as sampled stills
+        # behind a note that says so. Upstream drops it (after reading the
+        # whole file); Gemini still takes it whole below.
+        if media_type == "video" and api_format != "gemini":
+            parts.extend(optimizer_backends.video_still_parts(path, api_format, _optimizer_resource_tag(resource)))
+            continue
         try:
             source_size = os.path.getsize(path)
             # Images get their own adaptive upload path below.  Keep the

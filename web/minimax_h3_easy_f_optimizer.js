@@ -22,6 +22,10 @@ const LOCAL_LENGTH = { fallback: 1024, min: 16, max: 32768 };
 const GGUF_CONTEXT = { fallback: 16384, min: 512, max: 1048576 };
 const GGUF_GPU_LAYERS = { fallback: -1, min: -1, max: 1024 };
 
+// How many stills a reference video becomes for a format with no video part.
+const VIDEO_SAMPLE_DEFAULT = "4frames";
+const VIDEO_SAMPLES = Array.from({ length: 11 }, (_, index) => `${index + 2}frames`);
+
 const GGUF_ENDPOINT = "/minimax_h3_easy/gguf_models";
 const CLIP_ENDPOINT = "/minimax_h3_easy/clip_models";
 const CANCEL_ENDPOINT = "/minimax_h3_easy/prompt_optimize_cancel";
@@ -36,6 +40,8 @@ export const FORK_OPTIMIZER_TEXT = Object.freeze({
         "\u4f7f\u7528 ComfyUI \u683c\u5f0f\u7684\u6587\u672c\u7f16\u7801\u5668\uff08text_encoders / clip \u6216 prompt_expansion \u4e0b\u7684 .safetensors\uff09\u4f5c\u4e3a LLM\uff0c\u4e0d\u9700\u8981 API\u3002\u5fc5\u987b\u662f\u57fa\u4e8e LLM \u7684\u7f16\u7801\u5668\uff08Qwen3-VL\u3001Qwen3.5\u3001Gemma\uff09\uff0c\u4e0d\u80fd\u662f CLIP \u6216 T5\u3002\u5f00\u542f\u8bfb\u53d6\u5a92\u4f53\u540e\uff0c\u6bcf\u5f20\u56fe\u7247\u4f1a\u5148\u9010\u4e2a\u751f\u6210\u63cf\u8ff0\uff0c\u518d\u4f5c\u4e3a\u6587\u672c\u4f7f\u7528\u3002\u5de5\u4f5c\u6d41\u8fd0\u884c\u671f\u95f4\u4ece\u7f16\u8f91\u5668\u4f18\u5316\u4f1a\u88ab\u62d2\u7edd\u3002",
         "Runs a text encoder in ComfyUI's own format (a .safetensors under text_encoders / clip or prompt_expansion) as the LLM; no API involved. It has to be an LLM-based encoder (Qwen3-VL, Qwen3.5, Gemma), not a CLIP or T5. With Read connected media on, each image is described on its own first and passed along as text. Optimizing from the editor is refused while a workflow is running.",
     ),
+    videoSample: T("视频参考帧数", "Video reference frames"),
+    videoSampleOption: (count) => T(`${count} 帧`, `${count} frames`),
     formatGguf: T("GGUF（本地 llama-cpp）", "GGUF (local llama-cpp)"),
     httpTimeout: T("请求超时（秒）", "Request timeout (seconds)"),
     localMaxLength: T("生成上限 (tokens)", "Max generated tokens"),
@@ -75,6 +81,7 @@ export const FORK_OPTIMIZER_DEFAULTS = Object.freeze({
     gguf_describe_media: false,
     clip_model: "",
     clip_unload_after: false,
+    video_sample: VIDEO_SAMPLE_DEFAULT,
 });
 
 function flag(value, fallback = false) {
@@ -124,6 +131,9 @@ export function normalizeForkOptimizerSettings(source) {
         gguf_describe_media: flag(value.gguf_describe_media),
         clip_model: String(value.clip_model || "").trim(),
         clip_unload_after: flag(value.clip_unload_after),
+        video_sample: VIDEO_SAMPLES.includes(String(value.video_sample || "").toLowerCase())
+            ? String(value.video_sample).toLowerCase()
+            : VIDEO_SAMPLE_DEFAULT,
     };
 }
 
@@ -306,6 +316,12 @@ export function buildForkOptimizerSettings({ settings, apiFormat, ui, apiRows, r
     );
     const clipUnload = switchRow(FORK_OPTIMIZER_TEXT.ggufUnload, settings.clip_unload_after);
     const clipModelRow = ui.makeRow(FORK_OPTIMIZER_TEXT.clipModel, clipModel);
+    const videoSample = ui.makeSelect(
+        settings.video_sample,
+        null,
+        Object.fromEntries(VIDEO_SAMPLES.map((value) => [value, FORK_OPTIMIZER_TEXT.videoSampleOption(parseInt(value, 10))])),
+    );
+    const videoSampleRow = ui.makeRow(FORK_OPTIMIZER_TEXT.videoSample, videoSample);
 
     const httpTimeoutRow = ui.makeRow(FORK_OPTIMIZER_TEXT.httpTimeout, httpTimeout);
     const ggufModelRow = ui.makeRow(FORK_OPTIMIZER_TEXT.ggufModel, ggufModel);
@@ -365,6 +381,9 @@ export function buildForkOptimizerSettings({ settings, apiFormat, ui, apiRows, r
         clipModelRow.hidden = !clip;
         clipUnload.row.hidden = !clip;
         if (clip) refreshClipCatalog();
+        // Stills are how every format but Gemini sees a video, and only once
+        // media is read at all.
+        videoSampleRow.hidden = !readMedia.checked || format === "gemini";
         // Describing media one at a time is a GGUF choice (the text encoder
         // always does), and only means something once media is read.
         ggufDescribe.row.hidden = !gguf || !readMedia.checked;
@@ -381,7 +400,7 @@ export function buildForkOptimizerSettings({ settings, apiFormat, ui, apiRows, r
             hint, httpTimeoutRow, ggufModelRow, ggufMmprojRow, ggufContextRow, ggufGpuLayersRow, clipModelRow,
             localMaxLengthRow,
         ],
-        bottom: [ggufDescribe.row, ggufUnload.row, clipUnload.row, remoteUnload.row],
+        bottom: [videoSampleRow, ggufDescribe.row, ggufUnload.row, clipUnload.row, remoteUnload.row],
         sync,
         values: () => ({
             remote_unload_after: remoteUnload.control.checked,
@@ -395,6 +414,7 @@ export function buildForkOptimizerSettings({ settings, apiFormat, ui, apiRows, r
             gguf_describe_media: ggufDescribe.control.checked,
             clip_model: clipModel.value,
             clip_unload_after: clipUnload.control.checked,
+            video_sample: videoSample.value,
         }),
     };
 }

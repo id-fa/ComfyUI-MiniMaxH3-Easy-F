@@ -116,9 +116,18 @@ three ways `_strip_optimizer_output` used to leak, `_OPTIMIZER_GGUF_BUSY` and wh
 mid-run. Read that before changing any of it. What is specific to this branch:
 
 - **`media_parts` is upstream's flat list**, already shaped per format by `_optimizer_media_parts`
-  (which gives `gguf` the OpenAI `image_url` shape through its `else`). There are no per-asset items
-  and no tags, so the describe pass labels images "Attached image N" in attachment order
-  (`_attached_media_items`). Upstream sends video and audio to Gemini only; a local model sees images.
+  (which gives `gguf` / `clip` the OpenAI `image_url` shape through its `else`). There are no
+  per-asset items, so the describe pass labels images "Attached image N" in attachment order
+  (`_attached_media_items`). Audio goes to Gemini only.
+- **A video is stills behind an in-band note.** The one hook in `_optimizer_media_parts` sends a
+  non-Gemini video to `video_still_parts`, which returns a text part (`OPTIMIZER_VIDEO_NOTE`: tag,
+  frame count, timestamps) followed by the stills. The note is the only thing that says the frames
+  are one clip, and the flat list has nowhere else to put it. `_attached_media_items` finds the group
+  again through `_OPTIMIZER_VIDEO_NOTE_RE`, so **the note's opening and "The next N images" are parsed:
+  change the wording in both places or the local backends fall back to treating the stills as
+  separate images.** `_optimizer_gguf_json` therefore passes text parts through with the images.
+  Frame selection is unchanged from `feature` (first, last, biggest changes; timestamps always
+  stated) - its reasons are in the old notes.
 - **Cancellation is by request id in a `ContextVar`** (`_REQUEST_ID`), set by `cancellable` from the
   body's `request_id` and carried into the worker by `asyncio.to_thread`. `_should_stop` uses it when
   set and `comfy.model_management.processing_interrupted` otherwise - never both, because that flag
@@ -154,21 +163,18 @@ mid-run. Read that before changing any of it. What is specific to this branch:
 ## Porting status
 
 Done: route access, destination allowlist, API key handling; the `gguf` and `clip` backends, thinking
-suppression and output cleanup, the two HTTP retries, `http_timeout`, cancel, `⏏` and
-`remote_unload_after`.
+suppression and output cleanup, the two HTTP retries, `http_timeout`, cancel, `⏏`,
+`remote_unload_after`, and reference videos as sampled stills (`video_sample`). The 1 MP image cap is
+applied for the text encoder only; upstream's own downscale (`_optimizer_image_upload_bytes`) covers
+the rest.
 
 **Dropped on purpose (user's decision, 2026-12-05):** the `optimizer_clip` node input. Only the
 `clip_model` file variant of the `clip` format was ported. Do not bring the wired input back.
 
 Still on `feature` only, in the order planned:
-1. Reference videos for chat APIs and local models: `_optimizer_video_still_parts`, change-based frame
-   selection with timestamps, the `video_sample` setting. The pure helpers are already in
-   `optimizer_backends.py`; the PyAV decode and the hook into `_optimizer_media_parts` are not.
-   Upstream has its own image downscale (`_optimizer_image_upload_bytes`), so the fork's 1 MP cap is
-   only needed if that proves too large for local vision models.
-2. `MiniMaxH3EasyMediaSwitch`, per-image padding, LoRA `trigger_words`, force optimize on run,
+1. `MiniMaxH3EasyMediaSwitch`, per-image padding, LoRA `trigger_words`, force optimize on run,
    model-name matching additions in `_has_role`.
-3. Prompt tabs (Source / Optimized fields). Upstream rewrote the editor and added language modes, so
+2. Prompt tabs (Source / Optimized fields). Upstream rewrote the editor and added language modes, so
    this is a redesign against the new editor rather than a transplant. Port the tab strip CSS from the
    tip of `feature`, where the tab labels were enlarged at the user's request (9px was too small).
 
