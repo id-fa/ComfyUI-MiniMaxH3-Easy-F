@@ -160,11 +160,40 @@ mid-run. Read that before changing any of it. What is specific to this branch:
   cancel call and the `⏏` button. Its constants are duplicated from `optimizer_backends.py`; the
   server's normalization is authoritative.
 
+## Media behind a bundle (`nodes_fork.py`, `web/minimax_h3_easy_f_media.js`)
+
+Upstream has three transports into the `media` input: virtual links (`normalizeLinks`), a Media
+Loader, and a Media Bridge. Its JS resolves mentions and optimizer resources for the first two only -
+a bridged node has no virtual links, so upstream sees no media there. The fork adds the third, and
+the `MiniMaxH3EasyMediaSwitch` node in front of either bundle source.
+
+- **Anything that asks "what media does this node have" goes through `effectiveMediaLinks(node)`**
+  (links or a bridge's media) after checking `mediaBundleSourceOf(node)` for a Media Loader, which
+  keeps upstream's own path. `mentionOptions`, `promptOptimizerResources` and the mention half of the
+  `graphToPrompt` patch do. Using `normalizeLinks` or the raw `getNativeMediaBridgeLink(...).source_id`
+  for that question is the bug this replaces - the latter is the *switch*, not what it picked.
+- The order `mediaBridgeSourceLinks` returns is the one `MiniMaxH3EasyMediaBridge.pack` walks (image
+  -> video -> audio, bounded by the count widgets, unconnected slots skipped), because `pack` numbers
+  items `1..n` in that order and `_resolve_reference_prompt` looks a `__MINIMAX_H3_REF_n__` up by
+  `_MediaInput.input_index`. Change one side and every mention in a bridged workflow silently points
+  at the wrong asset.
+- `resolveMediaBundleSource` mirrors `MiniMaxH3EasyMediaSwitch.pick`: first input whose bundle **has
+  items**. They must agree. The switch's inputs are `"*"`, not the bundle type, because the frontend
+  resolves a bypassed bridge by passing one of its `"*"` inputs through.
+- Bypassing a group only sets `node.mode` and fires no event, so `watchMediaBundle` polls the resolved
+  source from `drawLinks`.
+- The fork JS cannot import from upstream's script (it exports nothing), so `configureForkMedia`
+  receives the helpers it needs. The resolution logic has no DOM in it and can be tested in node by
+  swapping the `app` import for a stub.
+- `nodes_fork.py` imports `nodes.py` (as upstream's `image_nodes.py` does) and is registered from
+  `__init__.py`; `nodes.py` never imports it.
+
 ## Porting status
 
 Done: route access, destination allowlist, API key handling; the `gguf` and `clip` backends, thinking
 suppression and output cleanup, the two HTTP retries, `http_timeout`, cancel, `⏏`,
-`remote_unload_after`, and reference videos as sampled stills (`video_sample`). The 1 MP image cap is
+`remote_unload_after`, reference videos as sampled stills (`video_sample`), `@` mentions through a
+Media Bridge, and the Media Switch node. The 1 MP image cap is
 applied for the text encoder only; upstream's own downscale (`_optimizer_image_upload_bytes`) covers
 the rest.
 
@@ -172,8 +201,10 @@ the rest.
 `clip_model` file variant of the `clip` format was ported. Do not bring the wired input back.
 
 Still on `feature` only, in the order planned:
-1. `MiniMaxH3EasyMediaSwitch`, per-image padding, LoRA `trigger_words`, force optimize on run,
-   model-name matching additions in `_has_role`.
+1. Per-image padding and LoRA `trigger_words` (in progress). `_has_role` needed nothing: upstream
+   already has it. **Force optimize on run moves to item 2**: it sends the *Source* field so a run
+   never optimizes its own previous output, and without the Source / Optimized pair there is nothing
+   to send.
 2. Prompt tabs (Source / Optimized fields). Upstream rewrote the editor and added language modes, so
    this is a redesign against the new editor rather than a transplant. Port the tab strip CSS from the
    tip of `feature`, where the tab labels were enlarged at the user's request (9px was too small).

@@ -15,6 +15,29 @@ import {
     normalizeForkOptimizerSettings,
     syncPromptOptimizerUnloadButton,
 } from "./minimax_h3_easy_f_optimizer.js";
+import {
+    configureForkMedia,
+    effectiveMediaLinks,
+    mediaBundleSourceOf,
+    watchMediaBundle,
+} from "./minimax_h3_easy_f_media.js";
+
+// Fork: minimax_h3_easy_f_media.js resolves what is behind a Media Bridge or a
+// Media Switch, and needs these from this file (function declarations, so they
+// exist already).
+configureForkMedia({
+    isMediaBridge,
+    isMediaLoader,
+    getMediaBridgeLink,
+    getNativeGraphLink,
+    normalizeLinks,
+    desiredMediaBridgeInputNames,
+    mediaBridgeGroupForInput,
+    findInputByName,
+    mediaLoaderMentionOptions,
+    requestMentionPreviewRefresh,
+    setLocalizedSlotLabel,
+});
 
 const NODE_CLASS = "MiniMaxH3Easy";
 const IMAGE_CLASS = "MiniMaxH3EasyImage";
@@ -2636,6 +2659,8 @@ function drawLinks(canvas, ctx) {
     let missingLinkFound = false;
     for (const targetNode of graph._nodes) {
         if (!isTarget(targetNode)) continue;
+        // Fork: a bypass changes what a Media Switch passes on, with no event.
+        watchMediaBundle(targetNode);
         const links = ensureLinks(targetNode);
         for (const link of links) {
             const geometry = linkGeometry(targetNode, link);
@@ -2859,7 +2884,16 @@ function patchGraphToPrompt() {
             const existingPromptLink = promptNode.inputs.prompt;
             const hasPromptConnection = promptLinkId != null || Array.isArray(existingPromptLink);
             if (!hasPromptConnection) {
-                promptNode.inputs.prompt = buildRuntimePrompt(node, runtimeLinks);
+                // Fork: a bridged node emits no `media_N`, but its mentions
+                // still have to resolve - against the bundle the bridge packs,
+                // whose items are numbered in this same order. A source the
+                // prompt no longer holds (muted, bypassed) reaches `pack` as
+                // nothing and shifts the rest down, which dropping it here
+                // reproduces.
+                const promptLinks = mediaBridgeLink
+                    ? effectiveMediaLinks(node).filter((link) => Boolean(output[String(link.source_id)]))
+                    : runtimeLinks;
+                promptNode.inputs.prompt = buildRuntimePrompt(node, promptLinks);
             } else if (promptLinkId != null && (!Array.isArray(existingPromptLink) || existingPromptLink.length < 2)) {
                 // ComfyUI normally preserves connected widget inputs in graphToPrompt.
                 // Reconstruct the link as a fallback for frontends that omit it after
@@ -3089,8 +3123,8 @@ function mediaLoaderMentionOptions(source, targetNode = source, includeDisabled 
 }
 
 function mediaLoaderReferenceOptions(node, includeDisabled = false) {
-    const native = getNativeMediaBridgeLink(node);
-    const source = native ? app.graph?.getNodeById?.(Number(native.source_id)) : null;
+    // Fork: the loader may sit behind a Media Switch.
+    const source = mediaBundleSourceOf(node);
     return source && isMediaLoader(source) ? mediaLoaderMentionOptions(source, node, includeDisabled) : null;
 }
 
@@ -3102,10 +3136,10 @@ function truncateMentionLabel(value, maxLength = 22) {
 
 function mentionOptions(node) {
     if (!mediaReferenceMode(node)) return [];
-    const native = getNativeMediaBridgeLink(node);
-    const loader = native ? app.graph?.getNodeById?.(Number(native.source_id)) : null;
+    // Fork: through a Media Switch, and a Media Bridge's media count too.
+    const loader = mediaBundleSourceOf(node);
     if (loader && isMediaLoader(loader)) return mediaLoaderMentionOptions(loader, node);
-    const links = normalizeLinks(node);
+    const links = effectiveMediaLinks(node);
     const mediaOrder = { image: 0, video: 1, audio: 2 };
     const orderedLinks = links
         .map((link, index) => ({ link, index }))
@@ -5821,8 +5855,8 @@ function sourceAssetDescriptor(node, mediaType) {
 }
 
 function promptOptimizerResources(node) {
-    const native = getNativeMediaBridgeLink(node);
-    const loader = native ? app.graph?.getNodeById?.(Number(native.source_id)) : null;
+    // Fork: through a Media Switch, and a Media Bridge's media count too.
+    const loader = mediaBundleSourceOf(node);
     if (loader && isMediaLoader(loader)) {
         return mediaLoaderMentionOptions(loader, node).map((option) => ({
             type: option.type,
@@ -5832,7 +5866,7 @@ function promptOptimizerResources(node) {
         }));
     }
     const counts = { image: 0, video: 0, audio: 0 };
-    return normalizeLinks(node).map((link) => {
+    return effectiveMediaLinks(node).map((link) => {
         const type = String(link.media_type || "image").toLowerCase();
         counts[type] = (counts[type] || 0) + 1;
         const ordinal = counts[type];
@@ -7913,8 +7947,8 @@ function mediaLoaderWriteState(node, state) {
     node.properties.media_loader_state = value;
     for (const target of app.graph?._nodes || []) {
         if (!isTarget(target)) continue;
-        const native = getNativeMediaBridgeLink(target);
-        if (Number(native?.source_id) !== Number(node.id)) continue;
+        // Fork: the loader may reach the target through a Media Switch.
+        if (Number(mediaBundleSourceOf(target)?.id) !== Number(node.id)) continue;
         // A remembered pre-optimization string has no reference identities;
         // regenerate from the current document after the library changes.
         target.__h3OptimizerSourcePrompt = null;

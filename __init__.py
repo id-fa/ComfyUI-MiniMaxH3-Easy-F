@@ -74,6 +74,12 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "MiniMaxH3EasyLatentUpscaler3D": "MiniMax H3 Easy 3D Latent Upscale (Built-in)",
 }
 
+# Fork: the nodes this fork adds live in nodes_fork.py.
+from . import nodes_fork
+
+NODE_CLASS_MAPPINGS.update(nodes_fork.NODE_CLASS_MAPPINGS)
+NODE_DISPLAY_NAME_MAPPINGS.update(nodes_fork.NODE_DISPLAY_NAME_MAPPINGS)
+
 WEB_DIRECTORY = "./web"
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]

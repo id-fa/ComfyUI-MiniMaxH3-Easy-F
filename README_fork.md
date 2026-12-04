@@ -416,3 +416,48 @@ there is no id and ComfyUI's own Cancel applies.
 
 `optimizer_backends.py` (`cancellable`, the cancel registry);
 `cancelPromptOptimization` in `web/minimax_h3_easy_ui.js`.
+
+---
+
+## Media Bridge references, and the Media Switch
+
+### `@` mentions through a Media Bridge
+
+Upstream resolves `@` mentions, and the list of media the optimizer is shown,
+for media wired straight into the node and for a **Media Loader**. A node fed by
+a **Media Bridge** has none of those links, so the mention menu is empty there,
+existing mentions go out unresolved, and the optimizer is told nothing is
+connected.
+
+The media a bridge packs is now treated like any other: the mention menu lists
+it, mentions resolve to the right `<Picture N>` / `<Video N>` / `<Audio N>`, and
+**Read connected media** sends it. The numbering follows the order the bridge
+packs in - images, then videos, then audio, each bounded by its count widget,
+unconnected slots skipped - and a source that is muted or bypassed drops out and
+shifts the rest down, exactly as it does on the server.
+
+### Media Switch
+
+A new node, **MiniMax H3 Easy Media Switch**, with five `media_bundle_N` inputs
+and one `media_bundle` output. It passes on the **first input whose bundle holds
+any media**; an input that is unconnected, muted, bypassed, or an active bridge
+or loader with nothing in it is skipped. With nothing to pass on it outputs an
+empty bundle, which the node treats as "no media".
+
+It is for keeping several reference sets wired at once - Media Bridges, Media
+Loaders, or a mix - and choosing between them by bypassing their groups instead
+of rewiring. Mentions and the optimizer follow whichever set the switch picks,
+and the mention chips refresh when a bypass changes that choice.
+
+Its inputs accept any type on purpose: ComfyUI resolves a bypassed bridge by
+passing one of the bridge's own inputs through, and a typed input would fail
+validation for the whole prompt where the switch can simply ignore what is not a
+bundle.
+
+### Scope
+
+`nodes_fork.py` (`MiniMaxH3EasyMediaSwitch`), registered from `__init__.py`;
+`web/minimax_h3_easy_f_media.js` (`effectiveMediaLinks`,
+`resolveMediaBundleSource`), called from `mentionOptions`,
+`promptOptimizerResources` and the `graphToPrompt` patch in
+`web/minimax_h3_easy_ui.js`. **Restart ComfyUI and hard refresh.**
