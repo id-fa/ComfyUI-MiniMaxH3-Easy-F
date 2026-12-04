@@ -872,6 +872,36 @@ What is unchanged: the bridge still carries the media, `media_N` is still not
 emitted for a bridged node, and `MiniMaxH3Easy._collect_media` unpacks the
 bundle exactly as upstream wrote it.
 
+### Media Switch
+
+Fork-only node: **MiniMax H3 Easy Media Switch**. It has five `media_bundle_N`
+inputs and one `media_bundle` output, and passes on the **first input whose
+bundle holds any media**. Muted and bypassed sources are skipped.
+
+It exists for switching between I2V / first-last-frame and reference mode
+without rewiring. Switching the mode on the main node drops the virtual media
+links the new mode has no room for, and a single Media Bridge holding a
+reference set is refused in image mode (two images at most, no video or audio).
+With the switch, each set gets its own Media Bridge, both stay wired, and the
+set is chosen by bypassing the group the other bridge is in:
+
+```
+[group A: images → Media Bridge] ─┐
+                                  ├─→ Media Switch ─→ Media (MiniMax H3 Easy)
+[group B: refs   → Media Bridge] ─┘
+```
+
+- With several active inputs the lowest-numbered one wins.
+- With none, the output is an empty bundle and the main node runs as
+  text-to-video.
+- `@` mentions, prompt optimization and the per-image padding rows follow the
+  bundle the switch currently passes on, and are refreshed when a group is
+  bypassed or re-enabled.
+- Switches can be chained.
+- The inputs accept any type on purpose: ComfyUI resolves a bypassed Media
+  Bridge by passing one of its own inputs through, so the switch can be handed a
+  bare image where a bundle was wired. Anything that is not a bundle is ignored.
+
 ### Scope
 
 `web/minimax_h3_easy_f_ui.js` only. **Hard refresh the browser.**

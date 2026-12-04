@@ -79,6 +79,15 @@ the unconnected slots it receives as `None`), because `pack` numbers the items `
 `_resolve_reference_prompt` looks a `__MINIMAX_H3_REF_n__` up by `_MediaInput.input_index`. Change one side
 of that numbering and every `@` mention in a bridged workflow silently points at the wrong asset.
 
+`MiniMaxH3EasyMediaSwitch` (fork-only) sits between bridges and the `media` link: `pick` returns the
+first `media_bundle_N` that is a `MiniMaxH3MediaBundle` **with items**, else an empty bundle.
+`mediaBundleSourceLinks()` in the JS is its mirror and is what `effectiveMediaLinks()` resolves a bundle
+through, so the two must agree on the choice or mentions point into the wrong bundle. Its inputs are `"*"`,
+not the bundle type: the frontend resolves a bypassed bridge by passing one of the bridge's own `"*"`
+inputs through, and a typed input would fail validation for the whole prompt where `pick` can simply
+ignore a non-bundle. Bypassing a group only sets `node.mode` and fires no event, so `watchMediaBundle`
+polls the resolved bundle from `drawLinks` to refresh the mention chips.
+
 ### Prompt editor and `@` reference resolution
 
 The native `prompt` textarea is hidden and replaced by a composite DOM widget: a tab strip over **two**

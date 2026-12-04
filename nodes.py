@@ -143,6 +143,7 @@ MAX_IMAGES = 9
 MAX_VIDEOS = 3
 MAX_AUDIOS = 3
 MEDIA_BUNDLE_TYPE = "MINIMAX_H3_MEDIA_BUNDLE"
+MAX_MEDIA_SWITCH_INPUTS = 5
 MIN_SECONDS = 0.2
 MAX_SECONDS = 30.0
 PROMPT_GUIDES_DIR = os.path.join(os.path.dirname(__file__), "prompt_guides")
@@ -4450,6 +4451,42 @@ class MiniMaxH3EasyMediaBridge:
         return (MiniMaxH3MediaBundle(tuple(items)),)
 
 
+class MiniMaxH3EasyMediaSwitch:
+    CATEGORY = "MiniMax H3 Easy"
+    FUNCTION = "pick"
+    RETURN_TYPES = (MEDIA_BUNDLE_TYPE,)
+    RETURN_NAMES = ("media_bundle",)
+    DESCRIPTION = (
+        "Pass on the first connected media bundle that holds any media. Muted or bypassed "
+        "sources are skipped, so several Media Bridges can stay wired and be chosen by "
+        "bypassing their groups."
+    )
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        # "*" rather than the bundle type on purpose: the frontend resolves a
+        # bypassed Media Bridge by passing one of its own "*" inputs through, so
+        # this node can be handed an IMAGE where a bundle was wired. A typed
+        # input would fail validation for the whole prompt; an untyped one lets
+        # `pick` ignore whatever is not a bundle.
+        return {
+            "required": {},
+            "optional": {
+                f"media_bundle_{index}": ("*",) for index in range(1, MAX_MEDIA_SWITCH_INPUTS + 1)
+            },
+        }
+
+    def pick(self, **kwargs):
+        # "First bundle with items", not "first bundle": the JS mirror of this
+        # (`mediaBundleSourceLinks`) resolves `@` mentions against the same
+        # choice, and an active bridge with nothing wired must not win.
+        for index in range(1, MAX_MEDIA_SWITCH_INPUTS + 1):
+            value = kwargs.get(f"media_bundle_{index}")
+            if isinstance(value, MiniMaxH3MediaBundle) and value.items:
+                return (value,)
+        return (MiniMaxH3MediaBundle(()),)
+
+
 class MiniMaxH3EasyLoader:
     CATEGORY = "MiniMax H3 Easy"
     FUNCTION = "load"
@@ -5393,6 +5430,7 @@ NODE_CLASS_MAPPINGS = {
     "MiniMaxH3EasyLoader": MiniMaxH3EasyLoader,
     "MiniMaxH3EasyModelAdapter": MiniMaxH3EasyModelAdapter,
     "MiniMaxH3EasyMediaBridge": MiniMaxH3EasyMediaBridge,
+    "MiniMaxH3EasyMediaSwitch": MiniMaxH3EasyMediaSwitch,
     "MiniMaxH3Easy": MiniMaxH3Easy,
     "MiniMaxH3EasyOutput": MiniMaxH3EasyOutput,
     "MiniMaxH3EasyAspectRatio": MiniMaxH3EasyAspectRatio,

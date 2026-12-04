@@ -5,6 +5,8 @@ const NODE_CLASS = "MiniMaxH3Easy";
 const LOADER_CLASS = "MiniMaxH3EasyLoader";
 const ADAPTER_CLASS = "MiniMaxH3EasyModelAdapter";
 const MEDIA_BRIDGE_CLASS = "MiniMaxH3EasyMediaBridge";
+const MEDIA_SWITCH_CLASS = "MiniMaxH3EasyMediaSwitch";
+const MEDIA_SWITCH_INPUT_RE = /^media_bundle_(\d+)$/;
 const OUTPUT_CLASS = "MiniMaxH3EasyOutput";
 const LINKS_PROP = "minimax_h3_virtual_media_links";
 const PROMPT_DOC_PROP = "minimax_h3_prompt_reference_doc";
@@ -256,6 +258,7 @@ const TEXT = {
     loaderTitle: ZH_BROWSER ? "MiniMax H3 Easy \u52a0\u8f7d\u5668" : "MiniMax H3 Easy Loader",
     adapterTitle: ZH_BROWSER ? "MiniMax H3 Easy \u6a21\u578b\u4e2d\u8f6c" : "MiniMax H3 Easy Model Bridge",
     mediaBridgeTitle: ZH_BROWSER ? "MiniMax H3 Easy \u5a92\u4f53\u4e2d\u8f6c" : "MiniMax H3 Easy Media Bridge",
+    mediaSwitchTitle: ZH_BROWSER ? "MiniMax H3 Easy \u5a92\u4f53\u5207\u6362" : "MiniMax H3 Easy Media Switch",
     outputTitle: ZH_BROWSER ? "MiniMax H3 Easy \u8f93\u51fa" : "MiniMax H3 Easy Output",
     category: "MiniMax H3 Easy",
     mode: ZH_BROWSER ? "\u6a21\u5f0f" : "Mode",
@@ -527,6 +530,16 @@ function isMediaBridge(node) {
     return nodeMatchesClass(node, MEDIA_BRIDGE_CLASS, TEXT.mediaBridgeTitle, "__h3EasyMediaBridgeInstalled");
 }
 
+function isMediaSwitch(node) {
+    return nodeMatchesClass(node, MEDIA_SWITCH_CLASS, TEXT.mediaSwitchTitle, "__h3EasyMediaSwitchInstalled");
+}
+
+function isInactiveNode(node) {
+    // LiteGraph: 2 = never (muted), 4 = bypass. Neither reaches the prompt.
+    const mode = Number(node?.mode);
+    return mode === 2 || mode === 4;
+}
+
 function isMediaBridgeOutput(node, sourceSlot = 0, sourceType = "") {
     if (isMediaBridge(node)) return true;
     const output = node?.outputs?.[Number(sourceSlot) || 0] || {};
@@ -756,6 +769,17 @@ function setLocalizedSlotLabel(slot, label) {
 
 function localizeNodeInstance(node) {
     if (!node) return;
+    if (isMediaSwitch(node)) {
+        node.title = TEXT.mediaSwitchTitle;
+        for (const input of node.inputs || []) {
+            const match = MEDIA_SWITCH_INPUT_RE.exec(String(input.name || ""));
+            if (match) setLocalizedSlotLabel(input, `${TEXT.mediaBundle} ${match[1]}`);
+        }
+        for (const output of node.outputs || []) {
+            if (String(output.name || "").toLowerCase() === "media_bundle") setLocalizedSlotLabel(output, TEXT.mediaBundle);
+        }
+        return;
+    }
     if (isMediaBridge(node)) {
         node.title = TEXT.mediaBridgeTitle;
         const countLabels = {
@@ -824,13 +848,15 @@ function localizeNodeInstance(node) {
 }
 
 function localizeNodeDefinition(nodeData) {
-    if (!nodeData || ![NODE_CLASS, LOADER_CLASS, ADAPTER_CLASS, MEDIA_BRIDGE_CLASS, OUTPUT_CLASS].includes(nodeData.name)) return;
+    if (!nodeData || ![NODE_CLASS, LOADER_CLASS, ADAPTER_CLASS, MEDIA_BRIDGE_CLASS, MEDIA_SWITCH_CLASS, OUTPUT_CLASS].includes(nodeData.name)) return;
     nodeData.display_name = nodeData.name === LOADER_CLASS
         ? TEXT.loaderTitle
         : nodeData.name === ADAPTER_CLASS
             ? TEXT.adapterTitle
             : nodeData.name === MEDIA_BRIDGE_CLASS
             ? TEXT.mediaBridgeTitle
+            : nodeData.name === MEDIA_SWITCH_CLASS
+            ? TEXT.mediaSwitchTitle
             : nodeData.name === OUTPUT_CLASS
             ? TEXT.outputTitle
             : TEXT.mainTitle;
@@ -1214,7 +1240,34 @@ function effectiveMediaLinks(node) {
     if (!bridge) return normalizeLinks(node);
     const graph = node.graph || app.graph;
     const bridgeNode = graph?.getNodeById?.(Number(bridge.source_id));
-    return bridgeNode ? mediaBridgeSourceLinks(bridgeNode) : [];
+    return bridgeNode ? mediaBundleSourceLinks(bridgeNode) : [];
+}
+
+function mediaBundleSourceLinks(sourceNode, visited = new Set()) {
+    // The media behind a bundle output, seen through any Media Switch on the
+    // way. The switch half mirrors `MiniMaxH3EasyMediaSwitch.pick`: the first
+    // input whose bundle holds anything wins. A muted or bypassed bridge, and a
+    // bridge whose sources are all muted or bypassed, hands `pick` nothing.
+    if (!sourceNode || visited.has(sourceNode)) return [];
+    visited.add(sourceNode);
+    if (!isMediaSwitch(sourceNode)) {
+        return isInactiveNode(sourceNode) ? [] : mediaBridgeSourceLinks(sourceNode);
+    }
+    const mode = Number(sourceNode.mode);
+    if (mode === 2) return [];
+    const graph = sourceNode.graph || app.graph;
+    const inputs = (sourceNode.inputs || []).filter((input) => MEDIA_SWITCH_INPUT_RE.test(String(input?.name || "")));
+    // A bypassed switch is resolved by the frontend to its first input.
+    for (const input of mode === 4 ? inputs.slice(0, 1) : inputs) {
+        if (input?.link == null) continue;
+        const link = getNativeGraphLink(graph, input.link);
+        if (!link) continue;
+        const upstream = link.origin_node || link.originNode || link.fromNode || link.sourceNode
+            || graph?.getNodeById?.(Number(link.origin_id ?? link.originId ?? link.from_id ?? link.fromId));
+        const links = mediaBundleSourceLinks(typeof upstream === "object" ? upstream : null, visited);
+        if (links.some((item) => !isInactiveNode(graph?.getNodeById?.(Number(item.source_id))))) return links;
+    }
+    return [];
 }
 
 function convertNativeMediaConnection(targetNode, inputIndex, linkInfo = null) {
@@ -1818,12 +1871,31 @@ function installQuickCreateCapture(canvas) {
     return true;
 }
 
+function watchMediaBundle(targetNode) {
+    // Bypassing a group sets `node.mode` on its members and fires no event, yet
+    // it changes which bundle a Media Switch passes on. Polled from the draw
+    // pass, which a mode change always triggers.
+    const bridge = getNativeMediaBridgeLink(targetNode);
+    if (!bridge) {
+        targetNode.__h3BundleSignature = undefined;
+        return;
+    }
+    const graph = targetNode.graph || app.graph;
+    const signature = mediaBundleSourceLinks(graph?.getNodeById?.(Number(bridge.source_id)))
+        .map((link) => `${link.source_id}:${link.source_slot}:${link.media_type}`)
+        .join("|");
+    const previous = targetNode.__h3BundleSignature;
+    targetNode.__h3BundleSignature = signature;
+    if (previous !== undefined && previous !== signature) requestMentionPreviewRefresh();
+}
+
 function drawLinks(canvas, ctx) {
     const graph = canvas?.graph || app.graph;
     if (!graph?._nodes || canvas.links_render_mode === globalThis.LiteGraph?.HIDDEN_LINK) return;
     let missingLinkFound = false;
     for (const targetNode of graph._nodes) {
         if (!isTarget(targetNode)) continue;
+        watchMediaBundle(targetNode);
         const links = ensureLinks(targetNode);
         for (const link of links) {
             const geometry = linkGeometry(targetNode, link);
@@ -7056,6 +7128,24 @@ function installMediaBridgeNode(nodeType, nodeData) {
     };
 }
 
+function installMediaSwitchNode(nodeType, nodeData) {
+    if (nodeData?.name !== MEDIA_SWITCH_CLASS) return;
+    if (nodeType.prototype.__h3EasyMediaSwitchInstalled) return;
+    nodeType.prototype.__h3EasyMediaSwitchInstalled = true;
+
+    for (const hook of ["onNodeCreated", "onConfigure", "onConnectionsChange"]) {
+        const original = nodeType.prototype[hook];
+        nodeType.prototype[hook] = function h3EasyMediaSwitchHook() {
+            const result = original?.apply(this, arguments);
+            if (hook !== "onConnectionsChange") localizeNodeInstance(this);
+            // Rewiring the switch changes the bundle the H3 node's mentions
+            // resolve against, without touching the H3 node's own links.
+            if (hook !== "onNodeCreated") requestMentionPreviewRefresh();
+            return result;
+        };
+    }
+}
+
 function install() {
     if (installed) return;
     installed = true;
@@ -7350,6 +7440,7 @@ app.registerExtension({
         installLoaderNode(nodeType, nodeData);
         installAdapterNode(nodeType, nodeData);
         installMediaBridgeNode(nodeType, nodeData);
+        installMediaSwitchNode(nodeType, nodeData);
         installOutputNode(nodeType, nodeData);
         installNode(nodeType, nodeData);
     },
