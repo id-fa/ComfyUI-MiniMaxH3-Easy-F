@@ -152,6 +152,138 @@ export function localOptimizerConfigured(state) {
 // --------------------------------------------------------------------------- //
 
 /** A string id the server can be told to cancel. Sent as `request_id`. */
+// --------------------------------------------------------------------------- //
+// The "Optimizer settings" row as a button
+// --------------------------------------------------------------------------- //
+
+const SETTINGS_BUTTON_ROW_HEIGHT = 26;
+
+function ensureForkStyles() {
+    if (document.getElementById("h3-settings-button-style")) return;
+    const style = document.createElement("style");
+    style.id = "h3-settings-button-style";
+    style.textContent = `
+      .h3-settings-button-row {
+        display: flex; align-items: center; width: 100%; height: 100%; min-height: 22px; box-sizing: border-box; padding: 0 15px;
+      }
+      .h3-settings-button {
+        display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 22px;
+        box-sizing: border-box; padding: 0 10px; border: 1px solid rgba(0,226,187,.5); border-radius: 11px; outline: none;
+        background: rgba(0,226,187,.14); color: rgba(120,240,218,.98); cursor: pointer; user-select: none;
+        font: 600 12px/1 Arial, sans-serif; white-space: nowrap; overflow: hidden;
+        transition: background-color .12s ease, border-color .12s ease, color .12s ease, transform .06s ease;
+      }
+      .h3-settings-button:hover { background: rgba(0,226,187,.32); border-color: rgba(0,226,187,.95); color: #fff; }
+      .h3-settings-button:focus-visible { border-color: rgba(0,226,187,.95); box-shadow: 0 0 0 2px rgba(0,226,187,.25); }
+      .h3-settings-button:active { background: rgba(0,226,187,.46); transform: translateY(1px); }
+      .h3-settings-button-icon { flex: 0 0 auto; font-size: 14px; line-height: 1; }
+      .h3-settings-button-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      /* The settings dialog. Upstream's form is a grid with an implicit auto
+         column, so one long model path in a select's menu widened every row
+         past the dialog and brought up a horizontal scrollbar. */
+      .h3-optimizer-settings-overlay .h3-optimizer-settings-dialog { width: min(560px, calc(100vw - 32px)); overflow-x: hidden; }
+      .h3-optimizer-settings-overlay .h3-optimizer-settings-form { grid-template-columns: minmax(0, 1fr); }
+      .h3-optimizer-settings-overlay .h3-optimizer-settings-select-option { white-space: normal; overflow-wrap: anywhere; text-align: left; }
+    `;
+    document.head.append(style);
+}
+
+function addSettingsButtonWidget(node, label, open) {
+    if (typeof node.addDOMWidget === "function") {
+        ensureForkStyles();
+        const row = document.createElement("div");
+        row.className = "h3-settings-button-row";
+        const element = document.createElement("button");
+        element.type = "button";
+        element.className = "h3-settings-button";
+        element.title = label;
+        const icon = document.createElement("span");
+        icon.className = "h3-settings-button-icon";
+        icon.setAttribute("aria-hidden", "true");
+        // U+FE0E keeps the gear a text glyph, so it takes the button's colour.
+        icon.textContent = "\u2699\uFE0E";
+        const text = document.createElement("span");
+        text.className = "h3-settings-button-text";
+        text.textContent = label;
+        element.append(icon, text);
+        // Keep the press from starting a node drag on the canvas underneath.
+        element.addEventListener("pointerdown", (event) => event.stopPropagation());
+        element.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            open();
+        });
+        row.append(element);
+        try {
+            const widget = node.addDOMWidget("prompt_optimizer_settings", "h3_settings_button", row, {
+                getValue: () => false,
+                setValue: () => {},
+                margin: 0,
+                // Equal bounds: the prompt editor is the only row that may grow.
+                getMinHeight: () => SETTINGS_BUTTON_ROW_HEIGHT,
+                getMaxHeight: () => SETTINGS_BUTTON_ROW_HEIGHT,
+            });
+            if (widget) {
+                // A DOM widget is a "growable" row: the Nodes 2.0 grid gives it
+                // `auto` instead of `min-content` whenever it has a
+                // `computeLayoutSize` at all, and auto rows share a taller
+                // node's spare height. Shadow it, and give the canvas layout a
+                // fixed `computeSize` (which it pads by 4 px itself), so the
+                // prompt editor keeps all of the spare space.
+                widget.computeLayoutSize = undefined;
+                widget.computeSize = (width) => [Number(width) || 0, SETTINGS_BUTTON_ROW_HEIGHT - 4];
+                widget.__h3ConditionalRowHeight = SETTINGS_BUTTON_ROW_HEIGHT;
+                return widget;
+            }
+        } catch { /* Fall through to the canvas button. */ }
+        row.remove();
+    }
+    try {
+        return node.addWidget("button", "prompt_optimizer_settings", false, open);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Swap upstream's `prompt_optimizer_settings` toggle for a button. The toggle
+ * only ever opened the settings dialog and reset itself, which a switch does
+ * not say.
+ *
+ * The button keeps the toggle's name, its position and a serialized `false`,
+ * so `widgets_values` stays positional for upstream's
+ * `repairConfiguredWidgetValues` and the server still receives its BOOLEAN.
+ * Works for every node that has the row. `ui`: `label`, `open()`,
+ * `setNodeSizeExact`, `refreshVueNodeWidgets`.
+ */
+export function installPromptOptimizerSettingsButton(node, ui) {
+    const widgets = node?.widgets;
+    if (!Array.isArray(widgets) || typeof node.addWidget !== "function") return;
+    const index = widgets.findIndex((widget) => widget?.name === "prompt_optimizer_settings");
+    const toggle = widgets[index];
+    if (!toggle || toggle.__h3SettingsButton) return;
+    const size = Array.isArray(node.size) ? [...node.size] : null;
+    const button = addSettingsButtonWidget(node, ui.label, ui.open);
+    if (!button || button === toggle) return;
+    button.__h3SettingsButton = true;
+    // Upstream binds its toggle handler to widgets that lack this flag.
+    button.__h3PromptOptimizerCallbackBound = true;
+    button.label = ui.label;
+    button.serialize = true;
+    try { toggle.element?.remove?.(); } catch { /* Already detached. */ }
+    const list = node.widgets;
+    const added = list.indexOf(button);
+    if (added >= 0) list.splice(added, 1);
+    const at = list.indexOf(toggle);
+    if (at >= 0) list.splice(at, 1, button);
+    else list.splice(Math.min(index, list.length), 0, button);
+    // addWidget grows the node for the extra row that was just removed again.
+    if (size) ui.setNodeSizeExact(node, size);
+    ui.refreshVueNodeWidgets(node);
+    node._widgetSlotsDirty = true;
+    node.setDirtyCanvas?.(true, true);
+}
+
 export function newPromptOptimizerRequestId() {
     return globalThis.crypto?.randomUUID?.() || `h3-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
@@ -276,6 +408,7 @@ function modelOptions(selected, catalog = [], emptyLabel = FORK_OPTIMIZER_TEXT.g
  * object that is saved, and `sync()` re-applies visibility.
  */
 export function buildForkOptimizerSettings({ settings, apiFormat, ui, apiRows, readMedia, onError }) {
+    ensureForkStyles();
     const numberInput = (value, range, step) => {
         const input = document.createElement("input");
         input.className = "h3-optimizer-settings-control";

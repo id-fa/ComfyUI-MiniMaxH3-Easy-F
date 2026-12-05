@@ -7,6 +7,7 @@ import {
     buildForkOptimizerSettings,
     cancelPromptOptimizerRequest,
     forkOptimizerFormat,
+    installPromptOptimizerSettingsButton,
     isLocalOptimizerFormat,
     localOptimizerConfigured,
     localOptimizerMissingText,
@@ -36,6 +37,8 @@ import {
     PROMPT_TABS_STRIP_HEIGHT,
     installPromptTabLabelWidget,
     isPromptTabsTransportInputName,
+    isRetiredForkInputName,
+    migrateLegacyPromptTabs,
     optimizerSourceText,
     serializePromptTabs,
     syncPromptTabStrip,
@@ -7084,7 +7087,9 @@ function isTransportInputName(name) {
         // Fork: the hidden `media_fit_N` / `media_align_N` pairs.
         || isMediaFitTransportInputName(value)
         // Fork: `prompt_optimizer_force` and `prompt_tab_label`.
-        || isPromptTabsTransportInputName(value);
+        || isPromptTabsTransportInputName(value)
+        // Fork: sockets a workflow saved by the 1.0.13 line still carries.
+        || isRetiredForkInputName(value);
 }
 
 function removeInputSlot(node, index) {
@@ -7187,6 +7192,13 @@ function setConfiguredWidgetValue(node, name, value) {
 }
 
 function bindPromptOptimizerWidgetCallbacks(node) {
+    // Fork: the settings row is a button, not a toggle that flips back.
+    installPromptOptimizerSettingsButton(node, {
+        label: TEXT.promptOptimizerSettings,
+        open: () => openPromptOptimizerSettings(node),
+        setNodeSizeExact,
+        refreshVueNodeWidgets,
+    });
     const names = [
         "prompt_optimizer_settings",
         "prompt_optimizer_scene_guide",
@@ -7704,6 +7716,9 @@ function installNode(nodeType, nodeData) {
             this.properties ||= {};
             this.properties[PROMPT_AUTO_MARKER_PROP] = info.properties[PROMPT_AUTO_MARKER_PROP];
         }
+        // Fork: prompts saved by the 1.0.13 line of the fork, before the
+        // repair below trims the widget values it reads "force" from.
+        migrateLegacyPromptTabs(this, info?.widgets_values);
         repairConfiguredWidgetValues(this, info);
         normalizeLinks(this);
         pruneTransportInputsFromNode(this, { force: true });

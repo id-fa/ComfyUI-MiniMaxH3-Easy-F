@@ -12,7 +12,8 @@ The older line of the fork is branch `feature` (`1.0.13-modN`, upstream 1.0.13 p
 upstream's two files). It could no longer be merged with upstream, which is why this branch exists. It
 is the **source to port from**: `git show feature:nodes.py`, `git show feature:web/minimax_h3_easy_f_ui.js`,
 and `git show feature:CLAUDE.md`, whose notes on the optimizer backends record failures that were
-expensive to find. Workflow compatibility with that line is explicitly not a goal.
+expensive to find. Workflow compatibility with that line is explicitly not a goal, with one exception the
+user asked for (2026-12-05): the prompts in its tabs are converted on load (`migrateLegacyPromptTabs`).
 
 There is no build system, no test suite and no linter.
 
@@ -155,6 +156,14 @@ mid-run. Read that before changing any of it. What is specific to this branch:
   stored `ollama` into `remote_unload_after` on. Upstream's `_unload_ollama_model` is dead code left
   in place to keep the diff small; do not call it, and when merging upstream do not let an
   `api_format == "ollama"` branch come back to life.
+- **The `prompt_optimizer_settings` row is a button** (`installPromptOptimizerSettingsButton`, first
+  line of upstream's `bindPromptOptimizerWidgetCallbacks`): a DOM widget spliced into the toggle's
+  place with its name and a serialized `false`, so `widgets_values` stays positional for
+  `repairConfiguredWidgetValues`. `computeLayoutSize` is shadowed on purpose (a DOM widget that has
+  one shares a tall node's spare height in the Vue renderer). The dialog's width and the
+  `minmax(0, 1fr)` form column are fork CSS in the same file (`ensureForkStyles`), overriding
+  upstream's by specificity: upstream's implicit `auto` column let one long GGUF path in a select
+  menu widen every row.
 - JS: `web/minimax_h3_easy_f_optimizer.js` owns the format list, the fork's settings keys, the dialog
   rows (`buildForkOptimizerSettings`, which receives upstream's own row/select/switch factories), the
   cancel call and the `⏏` button. Its constants are duplicated from `optimizer_backends.py`; the
@@ -258,6 +267,15 @@ node.properties["minimax_h3_prompt_tabs"] = { index, force, tabs: [{ label, fiel
   so saved links keep their slots; the Selected Video subclass declares its own `RETURN_TYPES`), and a
   frontend-only widget whose `value` is a getter, for name-based readers. `activePromptTabLabel` reads
   the property without creating it, because a widget can be read before `onConfigure`.
+- **`feature`'s saved tabs are converted**, in `migrateLegacyPromptTabs`, called from `onConfigure`
+  before upstream's `repairConfiguredWidgetValues` (which trims the widget values the old "force"
+  switch is read from) and before the editor renders. That line stored a bare array of
+  `{ label, source, optimized }` under the same property name plus `minimax_h3_prompt_tab_index`;
+  `tabState` reads an array as "no state" and would rebuild one tab from the live document, which is
+  how those prompts were once lost. A converted tab opens on Optimized when that held text - what
+  the old line would have generated from.
+- `isRetiredForkInputName` (`optimizer_clip`) is in `isTransportInputName`, so the socket a `feature`
+  workflow saved is pruned on load instead of staying as a dead input.
 - `MiniMaxH3EasySelectedVideoContext.INPUT_TYPES` builds on `super()`, so the fork's main-node-only
   inputs are filtered out there (`conditioning_extras.is_main_node_only_input`). A new fork input on
   the main node needs adding to that function, or it appears on that node as a dead socket.

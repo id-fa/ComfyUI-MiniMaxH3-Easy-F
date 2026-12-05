@@ -8,9 +8,10 @@ upstream. Everything this fork adds or changes is documented here.
 This branch is the fork rebuilt on **upstream 1.4.1**, with the fork's features
 ported onto it. The earlier line of the fork (`1.0.13-modN`, branch `feature`)
 has none of upstream's features since 1.0.13; workflows saved with it are **not**
-compatible with this branch. One feature of that line was dropped on purpose:
-the `optimizer_clip` node input (see *Prompt optimization with a ComfyUI text
-encoder*).
+compatible with this branch in general, with one exception: the prompts in its
+tabs are carried over (see *Prompt tabs*). One feature of that line was dropped
+on purpose: the `optimizer_clip` node input (see *Prompt optimization with a
+ComfyUI text encoder*); a workflow that still has that socket loses it on load.
 
 Fork code lives in its own files (`optimizer_guard.py`, `optimizer_backends.py`,
 `conditioning_extras.py`, `nodes_fork.py`, `web/minimax_h3_easy_f_*.js`) and is hooked into upstream's files through
@@ -360,6 +361,29 @@ The request upstream sends to an API is now made by the fork
 
 ---
 
+## Optimizer settings is a button, and a wider dialog
+
+Upstream opens the settings dialog with a boolean switch under **Advanced
+options** that flips back to `false` by itself. The frontend replaces that row
+with a button of the same name, on all four nodes that have it. The
+`prompt_optimizer_settings` input still exists on the server and is still
+always sent as `false`, so saved workflows and API prompts are unaffected.
+
+This supersedes upstream's "set **Optimizer settings** to `true`" instruction:
+click the button instead.
+
+The dialog itself is 560 px wide instead of 440, and a long model file name in
+one of its lists no longer widens every row past the dialog (which showed as a
+horizontal scrollbar with the GGUF format); long names wrap in the list.
+
+### Scope
+
+`web/minimax_h3_easy_f_optimizer.js` (`installPromptOptimizerSettingsButton`,
+`ensureForkStyles`), called from `bindPromptOptimizerWidgetCallbacks` in
+`web/minimax_h3_easy_ui.js`. **Hard refresh.**
+
+---
+
 ## Unloading the model
 
 The prompt editor's toolbar carries an **⏏** button next to **✦**. It hands back
@@ -601,7 +625,15 @@ upstream open as one tab with their prompt as Source.
 The older line of this fork (`1.0.13-modN`) showed the two fields stacked and
 generated from Optimized whenever it held text. Here they share one editor and
 the toggle decides, which is what makes the feature a layer over upstream's
-editor instead of a rewrite of it. Its saved workflows are not converted.
+editor instead of a rewrite of it.
+
+Its saved prompts are converted when such a workflow is opened: every tab keeps
+its name, its Source and its Optimized text, and the tab that was open stays
+open. A tab whose Optimized field held text opens on **Optimized**, the others
+on **Source** - the field that line would have generated from, so the workflow
+runs the same prompt as before. Its **Force optimize on run** switch becomes
+the `⟳` button's state. The rest of such a workflow (padding settings, the
+`optimizer_clip` connection) is not converted.
 
 Tabs are on the main node only. Context Segments, Selected Video Context and H3
 Image keep upstream's editor.

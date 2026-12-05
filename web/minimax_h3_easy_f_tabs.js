@@ -189,6 +189,76 @@ function show(node, index, field = null) {
     load(node);
 }
 
+// What the older line of this fork (`1.0.13-modN`) saved.
+const LEGACY_TAB_INDEX_PROP = "minimax_h3_prompt_tab_index";
+const LEGACY_OPTIMIZED_DOC_PROP = "minimax_h3_prompt_optimized_doc";
+
+/**
+ * Turn the prompts a `1.0.13-modN` workflow saved into this branch's tab state.
+ * Called from `onConfigure` before the editor is rendered, with the raw
+ * `widgets_values` (before upstream's repair trims them).
+ *
+ * That line stored the tabs as a bare array of `{ label, source, optimized }`
+ * with the open tab's index in a property of its own, and before it had tabs,
+ * one Source and one Optimized document. It ran "Optimized if it holds text,
+ * else Source", so that is the field each tab opens on here - the workflow
+ * then generates from the same prompt it did before. `tabState` would throw an
+ * array away as "no state", which is how these prompts used to be lost.
+ */
+export function migrateLegacyPromptTabs(node, widgetValues) {
+    if (!enabled(node)) return;
+    node.properties ||= {};
+    const props = node.properties;
+    const stored = props[PROMPT_TABS_PROP];
+    let legacy = null;
+    if (Array.isArray(stored) && stored.length) legacy = stored;
+    else if ((!stored || typeof stored !== "object") && props[LEGACY_OPTIMIZED_DOC_PROP]) {
+        legacy = [{ source: props[host.DOC_PROP], optimized: props[LEGACY_OPTIMIZED_DOC_PROP] }];
+    }
+    if (legacy) {
+        const tabs = legacy.slice(0, MAX_TABS).map((entry, index) => {
+            const source = entry && typeof entry === "object" ? entry : {};
+            const optimized = docHasText(source.optimized) ? clone(source.optimized) : null;
+            return {
+                label: String(source.label || "").trim().slice(0, 40) || defaultLabel(index),
+                field: optimized ? FIELD_OPTIMIZED : FIELD_SOURCE,
+                source: clone(source.source) || emptyDoc(),
+                optimized,
+            };
+        });
+        const index = Number(props[LEGACY_TAB_INDEX_PROP]);
+        // Its widgets ended `..., force, fit target, fit, align`.
+        const values = Array.isArray(widgetValues) ? widgetValues : [];
+        const force = values.length >= 18 && values[values.length - 4] === true
+            && typeof values[values.length - 3] === "string";
+        const state = {
+            index: Number.isFinite(index) ? Math.min(tabs.length - 1, Math.max(0, Math.floor(index))) : 0,
+            force,
+            tabs,
+        };
+        props[PROMPT_TABS_PROP] = state;
+        const tab = state.tabs[state.index];
+        // The live document is the truth for the shown slot.
+        const doc = clone(tab[tab.field]) || emptyDoc();
+        props[host.DOC_PROP] = doc;
+        // Issued by another build for another document layout.
+        delete props[host.MARKER_PROP];
+        const widget = host.getWidget(node, "prompt");
+        if (widget) {
+            widget.value = String(doc.text || "");
+            if (widget._state) widget._state.value = widget.value;
+        }
+        node.__h3PromptTabsSignature = "";
+    }
+    delete props[LEGACY_TAB_INDEX_PROP];
+    delete props[LEGACY_OPTIMIZED_DOC_PROP];
+}
+
+/** Inputs the older line of the fork had and this branch dropped; pruned from loaded workflows. */
+export function isRetiredForkInputName(name) {
+    return name === "optimizer_clip";
+}
+
 /** The open tab's label, for the hidden `prompt_tab_label` widget and the server. */
 export function activePromptTabLabel(node) {
     // Reads the property without creating it: a widget can be read before the
