@@ -479,12 +479,32 @@ passing one of the bridge's own inputs through, and a typed input would fail
 validation for the whole prompt where the switch can simply ignore what is not a
 bundle.
 
+### Media Loader filenames as widgets
+
+Upstream's **Media Loader** keeps its whole library in one JSON widget,
+`media_state`, so tools that read other nodes' widgets by name (ComfyUI's
+`%Node.widget%` text replacement, PromptPalette-F's Node Value Template) have no
+filename to read. The loader now also carries one hidden widget per **enabled**
+file: `image_1`, `image_2`, ..., `audio_1`, ..., `video_1`, ... - numbered per
+kind in the displayed order, the same numbers the cards show. A disabled file
+has no widget and the ones after it move up.
+
+```
+%MiniMaxH3EasyMediaLoader.image_1%            ->  portraits/anna_01.png
+%MiniMaxH3EasyMediaLoader.image_1|basename%   ->  anna_01     (Node Value Template)
+```
+
+The value is the name as the loader stores it, relative to ComfyUI's `input`
+folder. The widgets are frontend-only: not saved in the workflow, not sent to
+the server, and upstream's `media_state` is untouched.
+
 ### Scope
 
 `nodes_fork.py` (`MiniMaxH3EasyMediaSwitch`), registered from `__init__.py`;
 `web/minimax_h3_easy_f_media.js` (`effectiveMediaLinks`,
-`resolveMediaBundleSource`), called from `mentionOptions`,
-`promptOptimizerResources` and the `graphToPrompt` patch in
+`resolveMediaBundleSource`, `syncMediaLoaderFilenameWidgets`), called from
+`mentionOptions`, `promptOptimizerResources`, the `graphToPrompt` patch,
+`mediaLoaderWriteState` and `mediaLoaderRender` in
 `web/minimax_h3_easy_ui.js`. **Restart ComfyUI and hard refresh.**
 
 ---
@@ -565,14 +585,24 @@ Selected Video Context and H3 Image.
 
 ## Prompt tabs: Source and Optimized
 
-The main node's prompt editor has a strip along its top:
+The main node's prompt editor has a strip of tabs above it and a footer below
+it, with a Source / Optimized toggle on the footer's left:
 
 ```
-[ Tab 1 ] [ ◀ Tab 2 ▶ × ] [ + ]            [ Source | Optimized ● ] [ ⟳ ]
+[ Tab 1 ] [ ◀ Tab 2 ▶ × ] [ + ]
 ┌──────────────────────────────────────────────────────────────────────┐
 │ the prompt that is shown                                             │
 └──────────────────────────────────────────────────────────────────────┘
+[ Source | Optimized ● ] [ ⟳ ]                              ✦ ⏏ ▣ </>
 ```
+
+The tabs have the strip to themselves. When there are more than fit, it scrolls
+with the mouse wheel and keeps the open tab in view.
+
+Upstream floats its tool buttons and its "optimizing" status over the bottom of
+the editor, where a long prompt scrolls underneath them. On the main node that
+row is now a footer under the text: the tool buttons are on its right, and the
+status appears right of the toggle.
 
 Each **tab** is a prompt of its own, so several ideas live in one node and are
 switched with a click. Each tab holds two prompts:

@@ -20,6 +20,7 @@ import {
     configureForkMedia,
     effectiveMediaLinks,
     mediaBundleSourceOf,
+    syncMediaLoaderFilenameWidgets,
     watchMediaBundle,
 } from "./minimax_h3_easy_f_media.js";
 import {
@@ -59,6 +60,11 @@ configureForkMedia({
     mediaLoaderMentionOptions,
     requestMentionPreviewRefresh,
     setLocalizedSlotLabel,
+    mediaLoaderState,
+    hideConditionalWidget,
+    setWidgetOption,
+    setNodeSizeExact,
+    refreshVueNodeWidgets,
 });
 // Fork: prompt tabs (minimax_h3_easy_f_tabs.js) swap documents in and out
 // under the editor, so they need its entry points. `supportsForce` is also
@@ -8042,6 +8048,8 @@ function mediaLoaderWriteState(node, state) {
     if (widget._state) widget._state.value = value;
     node.properties ||= {};
     node.properties.media_loader_state = value;
+    // Fork: one hidden filename widget per enabled file.
+    syncMediaLoaderFilenameWidgets(node);
     for (const target of app.graph?._nodes || []) {
         if (!isTarget(target)) continue;
         // Fork: the loader may reach the target through a Media Switch.
@@ -8700,8 +8708,10 @@ function mediaLoaderSyncGroup(node, group, state = mediaLoaderReadState(node)) {
 function mediaLoaderRender(node) {
     const panel = node?.__h3MediaLoaderPanel;
     if (!panel) return;
+    // Fork: one hidden filename widget per enabled file (also after a load).
+    syncMediaLoaderFilenameWidgets(node);
     const state = mediaLoaderReadState(node);
-    const total = MEDIA_LOADER_GROUPS.reduce((sum, group) => sum + (state[group.key]?.length || 0), 0);
+    const total =MEDIA_LOADER_GROUPS.reduce((sum, group) => sum + (state[group.key]?.length || 0), 0);
     const enabled = MEDIA_LOADER_GROUPS.reduce((sum, group) => sum + state[group.key].filter((filename) => !state.disabled[group.key].includes(filename)).length, 0);
     if (node.__h3MediaLoaderCount) {
         node.__h3MediaLoaderCount.textContent = `${enabled}/${total}`;

@@ -31,6 +31,8 @@ const MAX_TABS = 12;
 // Exported so the editor widget can reserve the room the strip takes.
 export const PROMPT_TABS_STRIP_HEIGHT = 24;
 const STRIP_HEIGHT = PROMPT_TABS_STRIP_HEIGHT;
+// The row upstream already reserves under the text (its `padding-bottom`).
+const FOOTER_HEIGHT = 24;
 
 const TEXT = {
     tabPrefix: T("标签", "Tab"),
@@ -373,14 +375,31 @@ function ensureStyles() {
     style.id = "h3-prompt-tabs-style";
     const font = `600 11px/1 Consolas, "Courier New", monospace`;
     style.textContent = `
-      .h3-prompt-editor-wrap.has-prompt-tabs .h3-prompt-editor { padding-top: ${STRIP_HEIGHT + 3}px; }
+      /* Upstream floats its status and tools over the last 24px of the editor
+         and pads the text by as much, but padding scrolls: a long prompt runs
+         underneath them. With the toggle there too that was hard to read, so
+         the editor ends above that row and the row becomes a footer. */
+      .h3-prompt-editor-wrap.has-prompt-tabs .h3-prompt-editor {
+        padding-top: ${STRIP_HEIGHT + 3}px; padding-bottom: var(--h3-native-widget-padding, 2px);
+        height: calc(100% - ${FOOTER_HEIGHT}px); max-height: calc(100% - ${FOOTER_HEIGHT}px);
+      }
       .h3-prompt-tabs {
-        position: absolute; top: 0; left: 0; right: 0; z-index: 4; display: flex; align-items: stretch; gap: 6px;
+        position: absolute; top: 0; left: 0; right: 0; z-index: 4; display: flex; align-items: stretch;
         height: ${STRIP_HEIGHT}px; box-sizing: border-box; padding: 3px 4px; user-select: none;
         background-color: var(--h3-native-widget-bg, var(--comfy-input-bg, #222));
         border-bottom: 1px solid var(--h3-native-widget-outline, rgba(255,255,255,.1));
       }
-      .h3-prompt-tabs-list { display: flex; align-items: stretch; gap: 3px; flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+      .h3-prompt-tabs-list { position: relative; display: flex; align-items: stretch; gap: 3px; flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+      /* The footer under the editor. Upstream's tools (z-index 3, about 106px
+         from the right edge) sit on top of it; its status is moved inside so
+         it cannot overlap the toggle. */
+      .h3-prompt-fields-bar {
+        position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; align-items: stretch; gap: 6px;
+        height: ${FOOTER_HEIGHT}px; box-sizing: border-box; padding: 3px 118px 3px 4px; overflow: hidden; user-select: none;
+        background-color: var(--h3-native-widget-bg, var(--comfy-input-bg, #222));
+        border-top: 1px solid var(--h3-native-widget-outline, rgba(255,255,255,.1));
+      }
+      .h3-prompt-fields-bar .h3-prompt-editor-status { position: static; flex: 0 1 auto; min-width: 0; max-width: none; }
       .h3-prompt-tabs-list::-webkit-scrollbar { display: none; }
       .h3-prompt-tab, .h3-prompt-tab-add, .h3-prompt-field, .h3-prompt-force {
         appearance: none; display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; margin: 0; padding: 0 6px;
@@ -414,8 +433,7 @@ function ensureStyles() {
       .h3-prompt-field-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .9; }
       .h3-prompt-force { width: 20px; padding: 0; justify-content: center; }
       .h3-prompt-force.is-active { background: rgba(255,186,73,.12); border-color: rgba(255,186,73,.45); color: rgba(255,214,150,.98); }
-      .h3-prompt-editor-wrap.is-loading .h3-prompt-tabs, .h3-prompt-editor-wrap.is-external .h3-prompt-tabs { pointer-events: none; opacity: .35; }
-      .h3-prompt-tabs [hidden] { display: none !important; }
+      .h3-prompt-editor-wrap:is(.is-loading, .is-external) :is(.h3-prompt-tabs, .h3-prompt-fields, .h3-prompt-force) { pointer-events: none; opacity: .35; }
     `;
     document.head.append(style);
 }
@@ -493,10 +511,17 @@ function buildStrip(node) {
         event.preventDefault();
         event.stopPropagation();
     }, { passive: false });
+    // Source / Optimized and force are not in the strip: beside the tabs they
+    // took their room, and with many tabs the ones behind could only be reached
+    // by widening the node. They sit in a footer under the editor instead.
+    const bar = quiet(document.createElement("div"));
+    bar.className = "h3-prompt-fields-bar";
     const fields = document.createElement("div");
     fields.className = "h3-prompt-fields";
-    strip.append(list, fields);
+    bar.append(fields);
+    strip.append(list);
     strip.__h3List = list;
+    strip.__h3Bar = bar;
     strip.__h3Fields = fields;
     return strip;
 }
@@ -556,6 +581,15 @@ function renderStrip(node, strip) {
     });
     add.disabled = state.tabs.length >= MAX_TABS;
     list.append(add);
+    // The row scrolls when the tabs do not fit; keep the open one in sight.
+    // (`offsetLeft` is relative to the list, which is positioned.)
+    const shown = list.children[state.index];
+    if (shown && list.clientWidth > 0) {
+        if (shown.offsetLeft < list.scrollLeft) list.scrollLeft = shown.offsetLeft;
+        else if (shown.offsetLeft + shown.offsetWidth > list.scrollLeft + list.clientWidth) {
+            list.scrollLeft = shown.offsetLeft + shown.offsetWidth - list.clientWidth;
+        }
+    }
 
     const tab = state.tabs[state.index];
     const fields = strip.__h3Fields;
@@ -582,7 +616,7 @@ function renderStrip(node, strip) {
         syncPromptTabStrip(node);
     });
     strip.__h3Force = force;
-    strip.append(force);
+    fields.after(force);
 }
 
 /**
@@ -598,9 +632,14 @@ export function syncPromptTabStrip(node) {
     if (!strip) {
         strip = buildStrip(node);
         wrap.prepend(strip);
+        wrap.append(strip.__h3Bar);
         wrap.classList.add("has-prompt-tabs");
         node.__h3PromptTabsSignature = "";
     }
+    // Upstream's optimizer status has the same corner; it goes after the toggle.
+    // (Upstream keeps the element by reference, so moving it is safe.)
+    const status = wrap.querySelector(":scope > .h3-prompt-editor-status");
+    if (status) strip.__h3Bar.append(status);
     const state = tabState(node);
     const tab = state.tabs[state.index];
     const signature = JSON.stringify([

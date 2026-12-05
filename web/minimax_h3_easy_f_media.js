@@ -27,7 +27,9 @@ let host = null;
  * `getMediaBridgeLink`, `getNativeGraphLink`, `normalizeLinks`,
  * `desiredMediaBridgeInputNames`, `mediaBridgeGroupForInput`, `findInputByName`,
  * `mediaLoaderMentionOptions`, `requestMentionPreviewRefresh`,
- * `setLocalizedSlotLabel`.
+ * `setLocalizedSlotLabel`, and for the loader's filename widgets
+ * `mediaLoaderState`, `hideConditionalWidget`, `setWidgetOption`,
+ * `setNodeSizeExact`, `refreshVueNodeWidgets`.
  */
 export function configureForkMedia(helpers) {
     host = helpers;
@@ -165,6 +167,77 @@ export function watchMediaBundle(targetNode) {
     const previous = targetNode.__h3BundleSignature;
     targetNode.__h3BundleSignature = signature;
     if (previous !== undefined && previous !== signature) host.requestMentionPreviewRefresh();
+}
+
+// The Media Loader's own group order (`MEDIA_LOADER_GROUPS`): widget prefix, state key.
+const LOADER_FILENAME_GROUPS = [["image", "images"], ["audio", "audios"], ["video", "videos"]];
+const LOADER_FILENAME_WIDGET_RE = /^(image|audio|video)_(\d+)$/;
+
+// The enabled files per kind, in displayed order - what `MiniMaxH3EasyMediaLoader.load`
+// loads, and the numbers the cards show. Cached on the raw state string because
+// a widget value can be read on every frame.
+function mediaLoaderLoadedFiles(node) {
+    const raw = String(node?.widgets?.find((widget) => widget?.name === "media_state")?.value ?? "");
+    const cached = node.__h3LoaderFilenames;
+    if (cached?.raw === raw) return cached.files;
+    const state = host.mediaLoaderState(node);
+    const files = {};
+    for (const [type, key] of LOADER_FILENAME_GROUPS) {
+        const disabled = state.disabled?.[key] || [];
+        files[type] = (state[key] || []).filter((filename) => !disabled.includes(filename));
+    }
+    node.__h3LoaderFilenames = { raw, files };
+    return files;
+}
+
+/**
+ * Hidden, read-only `image_N` / `audio_N` / `video_N` widgets on a Media Loader,
+ * one per enabled file, whose value is that file's name. Nothing here uses
+ * them: the loader keeps its whole library in one JSON widget (`media_state`),
+ * which tools that read other nodes' widgets by name (ComfyUI's `%Node.widget%`
+ * text replacement, PromptPalette-F's Node Value Template) cannot pick a
+ * filename out of. Frontend only, never serialized, never sent to the server,
+ * and after `media_state` so its saved value keeps its place.
+ *
+ * The values are getters over the live state, so only the *set* of widgets
+ * needs keeping in step - called wherever the state is written or rendered.
+ */
+export function syncMediaLoaderFilenameWidgets(node) {
+    if (!host?.isMediaLoader(node) || typeof node.addWidget !== "function" || !Array.isArray(node.widgets)) return;
+    const files = mediaLoaderLoadedFiles(node);
+    const wanted = LOADER_FILENAME_GROUPS.flatMap(([type]) => files[type].map((_, index) => `${type}_${index + 1}`));
+    const existing = node.widgets.filter((widget) => widget?.__h3LoaderFilenameWidget);
+    if (existing.length === wanted.length && existing.every((widget, index) => widget.name === wanted[index])) return;
+
+    const size = Array.isArray(node.size) ? [...node.size] : null;
+    for (const widget of existing) {
+        const index = node.widgets.indexOf(widget);
+        if (index >= 0) node.widgets.splice(index, 1);
+    }
+    for (const name of wanted) {
+        const [, type, number] = LOADER_FILENAME_WIDGET_RE.exec(name);
+        let widget = null;
+        try {
+            widget = node.addWidget("text", name, "", null, { serialize: false });
+        } catch { /* Without it the loader works as before. */ }
+        if (!widget) break;
+        widget.__h3LoaderFilenameWidget = true;
+        widget.serialize = false;
+        host.setWidgetOption(widget, "serialize", false);
+        try {
+            Object.defineProperty(widget, "value", {
+                configurable: true,
+                enumerable: true,
+                get: () => mediaLoaderLoadedFiles(node)[type][Number(number) - 1] ?? "",
+                set: () => {},
+            });
+        } catch { /* A frontend that seals its widgets keeps the empty string. */ }
+        host.hideConditionalWidget(widget);
+    }
+    // addWidget grows the node for rows that are never drawn.
+    if (size) host.setNodeSizeExact(node, size);
+    host.refreshVueNodeWidgets(node);
+    node._widgetSlotsDirty = true;
 }
 
 function localizeMediaSwitch(node) {

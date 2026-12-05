@@ -194,6 +194,12 @@ the `MiniMaxH3EasyMediaSwitch` node in front of either bundle source.
 - The fork JS cannot import from upstream's script (it exports nothing), so `configureForkMedia`
   receives the helpers it needs. The resolution logic has no DOM in it and can be tested in node by
   swapping the `app` import for a stub.
+- **A Media Loader has hidden `image_N` / `audio_N` / `video_N` widgets**
+  (`syncMediaLoaderFilenameWidgets`), one per enabled file, for name-based readers such as
+  PromptPalette-F's Node Value Template. Their values are getters over `media_state`; only the set of
+  widgets is synced, from `mediaLoaderWriteState` and `mediaLoaderRender`. `options.serialize = false`
+  is what keeps them out of the prompt, and `MiniMaxH3EasyMediaLoader.load` takes no `**kwargs`, so
+  losing it breaks every run.
 - `nodes_fork.py` imports `nodes.py` (as upstream's `image_nodes.py` does) and is registered from
   `__init__.py`; `nodes.py` never imports it.
 
@@ -263,6 +269,16 @@ node.properties["minimax_h3_prompt_tabs"] = { index, force, tabs: [{ label, fiel
   shorter editor with no room for the strip (tried, looked broken), and force / the label output are
   the main node's. Every export of the tabs module is a no-op for them. The strip is absolutely
   positioned over the editor's top padding, and `getMinHeight` grows by `PROMPT_TABS_STRIP_HEIGHT`.
+  The strip holds only the tabs and scrolls rather than wraps, so that height is fixed. Source /
+  Optimized and force are a separate element, `.h3-prompt-fields-bar`, an opaque footer under the
+  editor (user's requests, 2026-12-05: beside the tabs they took the tabs' room; floating over the
+  editor's corner they covered scrolled text). It takes the 24px upstream reserves as the editor's
+  `padding-bottom`: fork CSS drops that padding and shortens the editor instead, so the node's height
+  is unchanged and upstream's tools (z-index 3) now sit on the footer rather than over the text.
+  Upstream's optimizer status owns the left of that row, so `syncPromptTabStrip` moves the
+  status element into the bar; upstream reaches it by reference (`node.__h3PromptOptimizerStatus`) and
+  rewrites its `className`, which is why the bar's CSS targets upstream's class. The loading / external
+  dimming must not cover the whole bar: the status's cancel button is in it.
 - `prompt_tab_label`: a hidden server input passed straight to the node's third output (appended last
   so saved links keep their slots; the Selected Video subclass declares its own `RETURN_TYPES`), and a
   frontend-only widget whose `value` is a getter, for name-based readers. `activePromptTabLabel` reads
