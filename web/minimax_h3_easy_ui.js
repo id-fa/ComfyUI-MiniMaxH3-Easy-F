@@ -31,6 +31,14 @@ import {
     syncMediaFitButton,
 } from "./minimax_h3_easy_f_fit.js";
 import {
+    applyMediaTrimToPrompt,
+    configureForkMediaTrim,
+    installMediaTrimCard,
+    mediaTrimAssetFields,
+    pruneMediaTrims,
+    syncMediaTrimCard,
+} from "./minimax_h3_easy_f_trim.js";
+import {
     afterOptimizedPromptWrite,
     applyPromptTabsToPrompt,
     beforeOptimizedPromptWrite,
@@ -97,6 +105,14 @@ configureForkMediaFit({
     sourceFilename,
     truncateMentionLabel,
     supportsMediaFit: promptTabsEnabledFor,
+});
+// Fork: trimming a Media Loader video (minimax_h3_easy_f_trim.js).
+configureForkMediaTrim({
+    isMediaLoader,
+    mediaLoaderReadState,
+    mediaLoaderWriteState,
+    mediaLoaderRender,
+    mediaLoaderEntryUrl,
 });
 
 const NODE_CLASS = "MiniMaxH3Easy";
@@ -2899,6 +2915,8 @@ function patchGraphToPrompt() {
         const promptData = await original.apply(this, arguments);
         const output = promptData?.output || {};
         for (const node of app.graph?._nodes || []) {
+            // Fork: a Media Loader's trimmed videos travel inside its media_state.
+            applyMediaTrimToPrompt(output[String(node.id)], node);
             // Segment Refine has its own inputs and is intentionally excluded
             // from the main/context media patch above. Its localized combo
             // labels still need to be converted back to backend enum values.
@@ -5934,7 +5952,8 @@ function promptOptimizerResources(node) {
             type: option.type,
             tag: option.tag,
             name: option.filename,
-            asset: { filename: option.filename, subfolder: "", storage: "input" },
+            // Fork: a trimmed video is sampled inside its window.
+            asset: { filename: option.filename, subfolder: "", storage: "input", ...mediaTrimAssetFields(loader, option) },
         }));
     }
     const counts = { image: 0, video: 0, audio: 0 };
@@ -8050,6 +8069,8 @@ function mediaLoaderWriteState(node, state) {
     node.properties.media_loader_state = value;
     // Fork: one hidden filename widget per enabled file.
     syncMediaLoaderFilenameWidgets(node);
+    // Fork: a removed video takes its trim with it.
+    pruneMediaTrims(node, state);
     for (const target of app.graph?._nodes || []) {
         if (!isTarget(target)) continue;
         // Fork: the loader may reach the target through a Media Switch.
@@ -8665,6 +8686,8 @@ function mediaLoaderCreateCard(node, group, filename) {
         mediaLoaderWriteState(node, next);
         mediaLoaderSyncGroup(node, group, next);
     });
+    // Fork: a video's thumbnail opens the trim editor on a double click.
+    installMediaTrimCard(node, card, group);
     return card;
 }
 
@@ -8699,6 +8722,8 @@ function mediaLoaderSyncGroup(node, group, state = mediaLoaderReadState(node)) {
         if (enabled) activeIndex += 1;
         const card = cards.get(filename) || mediaLoaderCreateCard(node, group, filename);
         mediaLoaderUpdateCard(card, group, filename, index, enabled, activeIndex);
+        // Fork: the trim badge, after the title was rewritten above.
+        syncMediaTrimCard(node, card, group, filename);
         // Appending an existing card only moves it. Its image/video element stays
         // alive, so reordering another group cannot reload or flash previews.
         list.append(card);

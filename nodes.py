@@ -55,7 +55,7 @@ from comfy_api.latest import InputImpl, Types
 from comfy_execution.graph_utils import ExecutionBlocker
 from comfy_extras import nodes_audio, nodes_custom_sampler
 from comfy_extras import nodes_minimax_h3 as h3
-from . import conditioning_extras, optimizer_backends, optimizer_guard
+from . import conditioning_extras, media_trim, optimizer_backends, optimizer_guard
 from .h3_latent_upscaler import MiniMaxH3EasyLatentUpscaler3D, scan_models as scan_latent_upscaler_models
 from .sampling_strategies import (
     SAMPLING_PLAN_TYPE,
@@ -1286,7 +1286,10 @@ def _optimizer_media_parts(
         # behind a note that says so. Upstream drops it (after reading the
         # whole file); Gemini still takes it whole below.
         if media_type == "video" and api_format != "gemini":
-            parts.extend(optimizer_backends.video_still_parts(path, api_format, _optimizer_resource_tag(resource)))
+            # A Media Loader video that was trimmed is sampled inside its window.
+            parts.extend(optimizer_backends.video_still_parts(
+                path, api_format, _optimizer_resource_tag(resource), media_trim.normalize_trim(asset.get("trim")),
+            ))
             continue
         try:
             source_size = os.path.getsize(path)
@@ -2774,10 +2777,11 @@ def _media_loader_load_audio(path: str) -> dict[str, Any]:
     }
 
 
-def _media_loader_load_video(path: str) -> dict[str, Any]:
+def _media_loader_load_video(path: str, trim=None) -> dict[str, Any]:
     """Decode a selected video into a Comfy-cacheable media payload."""
     try:
-        components = InputImpl.VideoFromFile(path).get_components()
+        # Fork: a trimmed video decodes only its window (media_trim.py).
+        components = media_trim.video_components(InputImpl.VideoFromFile, path, trim)
     except Exception as exc:
         raise ValueError(
             f"Media Loader could not read video file {os.path.basename(path)!r}: {exc}"
@@ -2854,6 +2858,8 @@ class MiniMaxH3EasyMediaLoader:
 
     def load(self, media_state=""):
         state = _media_loader_normalize_state(media_state)
+        # Fork: the `trim` keys the normalization above drops (media_trim.py).
+        trims = media_trim.trims_from_state(media_state)
         items: list[_MediaInput] = []
         input_index = 0
         for media_type, _maximum in MEDIA_LOADER_GROUPS:
@@ -2867,7 +2873,7 @@ class MiniMaxH3EasyMediaLoader:
                 elif media_type == "audio":
                     value = _media_loader_load_audio(path)
                 else:
-                    value = _media_loader_load_video(path)
+                    value = _media_loader_load_video(path, trims.get(filename))
                 input_index += 1
                 items.append(_MediaInput(input_index, media_type, value))
         return (MiniMaxH3MediaBundle(tuple(items)),)

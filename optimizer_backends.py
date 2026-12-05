@@ -711,6 +711,7 @@ def _optimizer_video_still_parts(
     sample: str = OPTIMIZER_VIDEO_SAMPLE_DEFAULT,
     max_side: int = OPTIMIZER_VIDEO_STILL_MAX_SIDE,
     api_format: str = OPTIMIZER_FORMAT_OPENAI,
+    window: tuple[float, float] | None = None,
 ) -> tuple[list[dict[str, Any]], list[float], float]:
     """Sample a video file into the stills that stand in for it.
 
@@ -725,6 +726,11 @@ def _optimizer_video_still_parts(
     times are part of the answer rather than a detail of it: the frames are
     deliberately not evenly spaced, so a caller that cannot say where they came
     from leaves the model guessing at everything between them.
+
+    `window` is the `(start, end)` a Media Loader video was trimmed to
+    (media_trim.py). Only that part is sampled, and the times and the duration
+    returned are the window's own - counted from its start - because that is
+    the clip the generation receives.
     """
     empty: tuple[list[dict[str, Any]], list[float], float] = ([], [], 0.0)
     if not path:
@@ -748,8 +754,17 @@ def _optimizer_video_still_parts(
                 duration = float(stream.duration * stream.time_base)
             elif container.duration:
                 duration = float(container.duration) / float(av.time_base)
+            offset = 0.0
+            if window is not None:
+                offset = max(0.0, float(window[0]))
+                end = float(window[1]) if duration <= 0 else min(float(window[1]), duration)
+                # A window past the end of the file (the file was replaced by
+                # a shorter one) samples nothing rather than the wrong part.
+                duration = max(0.0, end - offset)
+                if duration <= 0:
+                    return empty
             if duration > 0 and stream.time_base:
-                for seconds in _optimizer_video_sample_times(duration, count):
+                for seconds in (offset + value for value in _optimizer_video_sample_times(duration, count)):
                     try:
                         # Seeking lands on the keyframe before the target, so the
                         # decode is carried forward to the frame actually asked
@@ -772,7 +787,7 @@ def _optimizer_video_still_parts(
                         # for: the decode stops at the first frame at or past
                         # the target, which is not exactly it.
                         actual = float(frame.pts * stream.time_base) if frame.pts is not None else seconds
-                        candidates.append((still[0], still[1], actual))
+                        candidates.append((still[0], still[1], max(0.0, actual - offset)))
             if not candidates:
                 container.seek(0)
                 rate = float(stream.average_rate or 0) or 24.0
@@ -780,9 +795,14 @@ def _optimizer_video_still_parts(
                 for index, frame in enumerate(container.decode(stream)):
                     if index % stride:
                         continue
+                    if window is not None:
+                        if index / rate < offset:
+                            continue
+                        if index / rate >= offset + duration:
+                            break
                     still = _optimizer_video_still(frame, max_side)
                     if still is not None:
-                        candidates.append((still[0], still[1], index / rate))
+                        candidates.append((still[0], still[1], index / rate - offset))
                     if len(candidates) >= OPTIMIZER_VIDEO_SAMPLE_MAX_CANDIDATES:
                         break
     except Exception as exc:
@@ -2441,7 +2461,9 @@ _OPTIMIZER_TEXT_PART_TYPES = ("text", "input_text")
 _OPTIMIZER_IMAGE_PART_TYPES = ("image_url", "input_image")
 
 
-def video_still_parts(path: str, api_format: str, tag: str = "") -> list[dict[str, Any]]:
+def video_still_parts(
+    path: str, api_format: str, tag: str = "", window: tuple[float, float] | None = None,
+) -> list[dict[str, Any]]:
     """A reference video as a note plus sampled stills, for a format with no video part.
 
     Called from upstream's `_optimizer_media_parts` for every format but
@@ -2449,7 +2471,9 @@ def video_still_parts(path: str, api_format: str, tag: str = "") -> list[dict[st
     sampled, which leaves the video out exactly as upstream did.
     """
     shape = OPTIMIZER_FORMAT_RESPONSES if api_format == OPTIMIZER_FORMAT_RESPONSES else OPTIMIZER_FORMAT_OPENAI
-    stills, times, duration = _optimizer_video_still_parts(path, stored_settings()["video_sample"], api_format=shape)
+    stills, times, duration = _optimizer_video_still_parts(
+        path, stored_settings()["video_sample"], api_format=shape, window=window,
+    )
     if not stills:
         return []
     label = f" {tag.strip()}" if str(tag or "").strip() else ""

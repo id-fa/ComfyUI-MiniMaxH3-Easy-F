@@ -21,7 +21,7 @@ There is no build system, no test suite and no linter.
 
 **Fork code goes in fork-owned files. Upstream's files get hooks, not features.**
 
-- Python: a new module per area (`optimizer_guard.py`, `optimizer_backends.py`), imported by
+- Python: a new module per area (`optimizer_guard.py`, `optimizer_backends.py`, `media_trim.py`), imported by
   `nodes.py`. A fork module must not import `nodes.py`; what it needs from the settings it reads from
   the file itself (`stored_owner_settings`, `stored_settings`).
 - JS: a new file under `web/` named `minimax_h3_easy_f_*.js`, imported by `web/minimax_h3_easy_ui.js`.
@@ -202,6 +202,37 @@ the `MiniMaxH3EasyMediaSwitch` node in front of either bundle source.
   losing it breaks every run.
 - `nodes_fork.py` imports `nodes.py` (as upstream's `image_nodes.py` does) and is registered from
   `__init__.py`; `nodes.py` never imports it.
+
+## Trimming a Media Loader video (`media_trim.py`, `web/minimax_h3_easy_f_trim.js`)
+
+Double-clicking a video card opens an editor that cuts a window of at most 15 seconds
+(`MAX_TRIM_SECONDS`, duplicated in the JS; the server's is authoritative). Modelled on
+`D:\_CODE\ComfyUI-LoadGifAsVideo`'s Load Video (Trim & Loop Assist) without the loop search - and,
+so far, without its crop box, speed and waveform, which were not asked for.
+
+- **The windows are not in the `media_state` widget.** Upstream's `mediaLoaderState` /
+  `mediaLoaderWriteState` and `_media_loader_normalize_state` all rebuild entries from `filename` and
+  `enabled` and would drop anything else. They live in `node.properties["minimax_h3_media_trim"]`
+  (`{ filename: [start, end] }`, seconds), and `applyMediaTrimToPrompt` writes them into the
+  **prompt's** `media_state` as `"trim": [start, end]` in the `graphToPrompt` patch. The server reads
+  that key with `media_trim.trims_from_state` beside upstream's normalization, not through it.
+  Because the input string changes, ComfyUI's cache re-runs the loader without `IS_CHANGED` knowing
+  about trims.
+- Keyed by filename, which the loader keeps unique. `pruneMediaTrims` (in `mediaLoaderWriteState`,
+  not in the render path - that also runs while a workflow is still loading) drops the window of a
+  removed file.
+- `setMediaTrim` ends by writing the unchanged state back through `mediaLoaderWriteState`: that is
+  upstream's own "the library changed", which marks the graph dirty and clears the optimizer markers
+  of the nodes this loader feeds.
+- Seconds, not frames, because the editor previews with a `<video>` on `/view` and has no route of
+  its own (so nothing for `optimizer_guard`). Decoding is ComfyUI's `VideoFromFile(start_time=,
+  duration=)`, which seeks and is exact by pts; `video_components` takes the class as an argument
+  because fork modules do not import `nodes.py`.
+- The optimizer sees the window too: `mediaTrimAssetFields` adds `trim` to the asset descriptor in
+  `promptOptimizerResources`, and `video_still_parts(..., window)` samples inside it and reports
+  times from its start. Gemini is sent the file whole (upstream's path) and is not trimmed.
+- The editor captures `keydown` / `keyup` / `keypress` on the document and stops them, so ComfyUI's
+  shortcuts cannot fire under it; a new key goes in `onKeyDown` there.
 
 ## Trigger words and per-image padding (`conditioning_extras.py`, `web/minimax_h3_easy_f_fit.js`)
 

@@ -14,7 +14,7 @@ on purpose: the `optimizer_clip` node input (see *Prompt optimization with a
 ComfyUI text encoder*); a workflow that still has that socket loses it on load.
 
 Fork code lives in its own files (`optimizer_guard.py`, `optimizer_backends.py`,
-`conditioning_extras.py`, `nodes_fork.py`, `web/minimax_h3_easy_f_*.js`) and is hooked into upstream's files through
+`conditioning_extras.py`, `media_trim.py`, `nodes_fork.py`, `web/minimax_h3_easy_f_*.js`) and is hooked into upstream's files through
 short calls marked `Fork:`, so that later upstream releases can be merged.
 
 ---
@@ -505,6 +505,66 @@ the server, and upstream's `media_state` is untouched.
 `resolveMediaBundleSource`, `syncMediaLoaderFilenameWidgets`), called from
 `mentionOptions`, `promptOptimizerResources`, the `graphToPrompt` patch,
 `mediaLoaderWriteState` and `mediaLoaderRender` in
+`web/minimax_h3_easy_ui.js`. **Restart ComfyUI and hard refresh.**
+
+---
+
+## Trimming a Media Loader video
+
+Upstream's **Media Loader** always loads a video file whole. A long recording
+therefore has to be cut in another program first - and until it is, every frame
+of it is decoded into memory on each run.
+
+**Double-click a video's thumbnail** in the Media Loader to open the trim editor
+and choose the part to use, **15 seconds at most**:
+
+- the preview plays the selection as a loop (click the picture or press
+  `Space`); sound is off until the speaker button is pressed;
+- on the timeline, drag either **handle** to move that end, the **bar above the
+  track** to move the whole window, and anywhere else on the track to scrub.
+  A window cannot be stretched past 15 seconds: the other end follows instead,
+  so dragging one handle through a long file carries the window along;
+- **Start** / **End** take seconds directly, and **Set to playhead** (keys `I`
+  and `O`) puts that end where the playhead is;
+- the mouse wheel zooms the timeline around the pointer and `Shift`+wheel pans
+  it; **Zoom to selection** and **Show all** jump between the two views, and the
+  thin strip under the track shows where the view sits in the file;
+- `←` / `→` step by 1/30 s (`Shift`: one second), `Esc` cancels.
+
+**Apply** stores the window, **Use the whole video** removes it, **Cancel**
+changes nothing. A trimmed video shows `✂` and its trimmed length on the card in
+place of the file's duration, and the window's first frame as its thumbnail.
+
+On a run only the window is decoded - ComfyUI seeks to it, so a long file costs
+what the window costs - and the audio is cut to the same span. The prompt
+optimizer samples its stills from the window too, and counts their timestamps
+from the window's start. The exception is the **Gemini** format, which is sent
+the file itself and so still sees all of it.
+
+Notes:
+
+- The window is in seconds, not frames. The first frame is the first one at or
+  after **Start**, and frames from **End** onwards are left out.
+- A video that is not trimmed is loaded whole, as before, however long it is.
+  Selecting the whole of a short file is the same as not trimming it.
+- A container the browser cannot play (MKV, AVI, ...) has no preview; the editor
+  then only offers the two number fields.
+- The windows are saved in the workflow, per file, and removed with the file.
+  The file on disk is never modified. In an API-format export they are inside
+  `media_state`, as `"trim": [start, end]` on the video's entry; the server
+  cuts a longer window to 15 seconds from its start.
+- Loading part of a file needs a ComfyUI whose `VideoFromFile` accepts
+  `start_time` (the one that added the Trim Video node); on an older one a
+  trimmed video fails with a message saying so.
+
+### Scope
+
+`media_trim.py` (`trims_from_state`, `video_components`, `normalize_trim`), called
+from `MiniMaxH3EasyMediaLoader.load`, `_media_loader_load_video` and
+`_optimizer_media_parts` in `nodes.py`; the `window` argument of
+`video_still_parts` in `optimizer_backends.py`; `web/minimax_h3_easy_f_trim.js`,
+called from the `graphToPrompt` patch, `promptOptimizerResources`,
+`mediaLoaderWriteState`, `mediaLoaderCreateCard` and `mediaLoaderSyncGroup` in
 `web/minimax_h3_easy_ui.js`. **Restart ComfyUI and hard refresh.**
 
 ---
