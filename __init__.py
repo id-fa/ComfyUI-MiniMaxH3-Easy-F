@@ -80,6 +80,11 @@ from . import nodes_fork
 NODE_CLASS_MAPPINGS.update(nodes_fork.NODE_CLASS_MAPPINGS)
 NODE_DISPLAY_NAME_MAPPINGS.update(nodes_fork.NODE_DISPLAY_NAME_MAPPINGS)
 
+# Fork: the menu category is renamed here, in one place, instead of in every upstream class.
+for _node_class in NODE_CLASS_MAPPINGS.values():
+    if getattr(_node_class, "CATEGORY", None) == "MiniMax H3 Easy":
+        _node_class.CATEGORY = nodes_fork.CATEGORY
+
 WEB_DIRECTORY = "./web"
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]

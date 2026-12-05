@@ -337,7 +337,7 @@ const TEXT = {
     upscalerDevice: ZH_BROWSER ? "\u653e\u5927\u8bbe\u5907" : "Upscaler device",
     upscalerPrecision: ZH_BROWSER ? "\u653e\u5927\u7cbe\u5ea6" : "Upscaler precision",
     upscalerChunking: ZH_BROWSER ? "\u65f6\u95f4\u5206\u5757\u653e\u5927" : "Temporal chunked upscale",
-    category: "MiniMax H3 Easy",
+    category: "H3-Easy-F", // Fork: was "MiniMax H3 Easy"; must match nodes_fork.CATEGORY.
     mode: ZH_BROWSER ? "\u6a21\u5f0f" : "Mode",
     audioMode: ZH_BROWSER ? "\u97f3\u9891\u6a21\u5f0f" : "Audio mode",
     prompt: ZH_BROWSER ? "\u63d0\u793a\u8bcd" : "Prompt",

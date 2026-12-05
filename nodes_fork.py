@@ -12,9 +12,14 @@ from . import nodes as easy
 # does not count, but the order the inputs are walked in must match `pick`).
 MAX_MEDIA_SWITCH_INPUTS = 5
 
+# The menu category of every node in the pack: __init__.py puts it on upstream's
+# classes too. Duplicated in web/minimax_h3_easy_ui.js (TEXT.category) and in
+# h3_latent_upscaler.py, whose V3 schema cannot be patched from there.
+CATEGORY = "H3-Easy-F"
+
 
 class MiniMaxH3EasyMediaSwitch:
-    CATEGORY = "MiniMax H3 Easy"
+    CATEGORY = CATEGORY
     FUNCTION = "pick"
     RETURN_TYPES = (easy.MEDIA_BUNDLE_TYPE,)
     RETURN_NAMES = ("media_bundle",)

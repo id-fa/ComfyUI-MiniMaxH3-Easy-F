@@ -1,6 +1,6 @@
 [project]
-name = "minimaxh3-easy-f"
-description = "Streamlined MiniMax H3 video generation and H3 Image generation/editing workflows for ComfyUI."
+name = "h3-easy-f"
+description = "A fork of ComfyUI-MiniMaxH3-Easy (nkxx188/ComfyUI-MiniMaxH3-Easy). Streamlined MiniMax H3 video generation and H3 Image generation/editing workflows for ComfyUI."
 version = "1.4.1-mod4"
 license = { file = "LICENSE" }
 dependencies = ["requests", "psutil"]
@@ -10,5 +10,5 @@ Repository = "https://github.com/id-fa/ComfyUI-MiniMaxH3-Easy-F"
 
 [tool.comfy]
 PublisherId = "id-fa"
-DisplayName = "ComfyUI-MiniMaxH3-Easy-F"
+DisplayName = "H3-Easy-F"
 Icon = ""

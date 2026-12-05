@@ -17,6 +17,12 @@ Fork code lives in its own files (`optimizer_guard.py`, `optimizer_backends.py`,
 `conditioning_extras.py`, `media_trim.py`, `nodes_fork.py`, `web/minimax_h3_easy_f_*.js`) and is hooked into upstream's files through
 short calls marked `Fork:`, so that later upstream releases can be merged.
 
+The pack is named **H3-Easy-F** (project name `h3-easy-f`), and its nodes are in
+the **H3-Easy-F** category of the node menu instead of upstream's
+`MiniMax H3 Easy` (and, for the built-in 3D Latent Upscale node,
+`video/MinimaxH3`). Node names and class ids are upstream's, so workflows are
+unaffected.
+
 ---
 
 ## Who may call the prompt optimizer routes
