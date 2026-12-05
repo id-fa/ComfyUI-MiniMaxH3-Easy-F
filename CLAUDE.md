@@ -203,25 +203,26 @@ the `MiniMaxH3EasyMediaSwitch` node in front of either bundle source.
 - `nodes_fork.py` imports `nodes.py` (as upstream's `image_nodes.py` does) and is registered from
   `__init__.py`; `nodes.py` never imports it.
 
-## Trimming a Media Loader video (`media_trim.py`, `web/minimax_h3_easy_f_trim.js`)
+## Trimming and downscaling a Media Loader video (`media_trim.py`, `web/minimax_h3_easy_f_trim.js`)
 
 Double-clicking a video card opens an editor that cuts a window of at most 15 seconds
 (`MAX_TRIM_SECONDS`, duplicated in the JS; the server's is authoritative). Modelled on
 `D:\_CODE\ComfyUI-LoadGifAsVideo`'s Load Video (Trim & Loop Assist) without the loop search - and,
-so far, without its crop box, speed and waveform, which were not asked for.
+so far, without its crop box, speed and waveform, which were not asked for. The same editor sets a
+downscale.
 
 - **The windows are not in the `media_state` widget.** Upstream's `mediaLoaderState` /
   `mediaLoaderWriteState` and `_media_loader_normalize_state` all rebuild entries from `filename` and
   `enabled` and would drop anything else. They live in `node.properties["minimax_h3_media_trim"]`
   (`{ filename: [start, end] }`, seconds), and `applyMediaTrimToPrompt` writes them into the
   **prompt's** `media_state` as `"trim": [start, end]` in the `graphToPrompt` patch. The server reads
-  that key with `media_trim.trims_from_state` beside upstream's normalization, not through it.
+  that key with `media_trim.edits_from_state` beside upstream's normalization, not through it.
   Because the input string changes, ComfyUI's cache re-runs the loader without `IS_CHANGED` knowing
   about trims.
 - Keyed by filename, which the loader keeps unique. `pruneMediaTrims` (in `mediaLoaderWriteState`,
   not in the render path - that also runs while a workflow is still loading) drops the window of a
   removed file.
-- `setMediaTrim` ends by writing the unchanged state back through `mediaLoaderWriteState`: that is
+- `setMediaEdit` ends by writing the unchanged state back through `mediaLoaderWriteState`: that is
   upstream's own "the library changed", which marks the graph dirty and clears the optimizer markers
   of the nodes this loader feeds.
 - Seconds, not frames, because the editor previews with a `<video>` on `/view` and has no route of
@@ -233,6 +234,20 @@ so far, without its crop box, speed and waveform, which were not asked for.
   times from its start. Gemini is sent the file whole (upstream's path) and is not trimmed.
 - The editor captures `keydown` / `keyup` / `keypress` on the document and stops them, so ComfyUI's
   shortcuts cannot fire under it; a new key goes in `onKeyDown` there.
+- **Downscale is a second property beside the trims**, `node.properties["minimax_h3_media_scale"]`
+  (`{ filename: longest side in px }`), sent as `"scale"` on the same prompt entry and read by the same
+  `edits_from_state` into a `VideoEdit(trim, scale)`. Everything above about the trims holds for it
+  (not in the widget, pruned with the file, `setMediaEdit` writes both). It was asked for as a
+  WebCodecs re-encode in the browser and the user chose this instead (2026-12-05): no re-encode, no
+  muxer to ship, and WebCodecs needs a secure context, which a LAN `http://` address is not.
+- **The frames are shrunk inside ComfyUI's decoder**, by subclassing whatever `VideoFromFile` is
+  passed in and wrapping its private generator `_decode_frames` (`_shrinking`). That is the whole
+  point - `get_components` otherwise stacks every full-size frame as float32 first - and it keeps
+  ComfyUI's own rotation, HDR and alignment handling. `_shrink_frame` must return the dtype it was
+  given: ComfyUI's frame store takes 8-bit or float arrays depending on the source. Because the hook
+  is private, `_shrink_components` checks the finished tensor and resizes it there (with a warning)
+  when the hook did not run; do not remove that as dead code. `scaled_size` is mirrored in the JS
+  (`scaledSize`) only for the size the editor announces.
 
 ## Trigger words and per-image padding (`conditioning_extras.py`, `web/minimax_h3_easy_f_fit.js`)
 

@@ -1,14 +1,19 @@
 // Fork-only. Trimming a Media Loader video: double-clicking its thumbnail opens
-// an editor in which a window of at most 15 seconds is cut out of the file.
-// See media_trim.py for what the server does with it.
+// an editor in which a window of at most 15 seconds is cut out of the file, and
+// in which the video can be scaled down. See media_trim.py for what the server
+// does with both.
 //
 // The windows live in one property of the loader node, keyed by filename
-// (which the loader already keeps unique), as `[start, end]` in seconds. They
-// are deliberately not written into the `media_state` widget: upstream's state
-// reader and writer keep `filename` and `enabled` only and would drop anything
-// else on the next reorder. Instead `applyMediaTrimToPrompt` adds them to the
-// `media_state` of the prompt at queue time, which is the one place the server
-// looks.
+// (which the loader already keeps unique), as `[start, end]` in seconds; the
+// scales in a second one, as the longest side in pixels. They are deliberately
+// not written into the `media_state` widget: upstream's state reader and writer
+// keep `filename` and `enabled` only and would drop anything else on the next
+// reorder. Instead `applyMediaTrimToPrompt` adds them to the `media_state` of
+// the prompt at queue time, which is the one place the server looks.
+//
+// The scale is applied by the server while it decodes, frame by frame. Nothing
+// is re-encoded and the file is not touched, so it can be changed or removed at
+// any time.
 //
 // The editor previews the file in a <video> pointed at `/view`, so it needs no
 // route of its own, and works in seconds because that element knows time and
@@ -23,13 +28,27 @@ export const MEDIA_TRIM_PROP = "minimax_h3_media_trim";
 // Duplicated from media_trim.py (MAX_TRIM_SECONDS), which is authoritative.
 const MAX_TRIM_SECONDS = 15;
 const MIN_TRIM_SECONDS = 0.1;
+export const MEDIA_SCALE_PROP = "minimax_h3_media_scale";
+// Duplicated from media_trim.py (MIN_SCALE_SIDE / MAX_SCALE_SIDE), which is authoritative.
+const MIN_SCALE_SIDE = 64;
+const MAX_SCALE_SIDE = 8192;
+// The longest side offered. A value saved by hand that is not here is added to the list.
+const SCALE_SIDES = [1920, 1280, 960, 768, 640, 512, 384];
 const HANDLE_GRAB = 9; // px either side of a range handle that grabs it
 const FRAME_STEP = 1 / 30; // the arrow keys; the real frame rate is not known here
 const RULER_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
 
 const TEXT = {
-    title: T("裁剪视频", "Trim video"),
-    hint: T("双击以裁剪（最长 15 秒）", "Double-click to trim (15 s at most)"),
+    title: T("裁剪 / 缩小视频", "Trim / downscale video"),
+    hint: T("双击以裁剪（最长 15 秒）或缩小", "Double-click to trim (15 s at most) or downscale"),
+    scale: T("缩小", "Downscale"),
+    scaleOff: T("原始尺寸", "Original size"),
+    scaleSide: T("长边", "long side"),
+    scaleHint: T(
+        "解码时逐帧缩小，文件本身不变。长边已不超过该值的视频保持原样。",
+        "Frames are scaled down as they are decoded; the file is not changed. A video whose long side is already within the limit is left as it is.",
+    ),
+    scaleNoop: T("已不超过该尺寸，不会缩小", "already within this size - not scaled"),
     play: T("播放所选片段", "Play the selection"),
     pause: T("暂停", "Pause"),
     mute: T("静音", "Mute"),
@@ -86,14 +105,41 @@ export function mediaTrimFor(node, filename) {
     return Object.prototype.hasOwnProperty.call(stored, filename) ? cleanTrim(stored[filename]) : null;
 }
 
-function setMediaTrim(node, filename, trim) {
-    node.properties ||= {};
-    const map = { ...(node.properties[MEDIA_TRIM_PROP] || {}) };
-    const next = cleanTrim(trim);
-    if (next) map[filename] = [next.start, next.end];
+function cleanScale(value) {
+    const side = typeof value === "boolean" ? NaN : Number(value);
+    if (!Number.isFinite(side) || side < 1) return null;
+    return clamp(Math.round(side), MIN_SCALE_SIDE, MAX_SCALE_SIDE);
+}
+
+/** The longest side in pixels a loader's video is scaled down to, or null. */
+export function mediaScaleFor(node, filename) {
+    const stored = node?.properties?.[MEDIA_SCALE_PROP];
+    if (!stored || typeof stored !== "object" || !filename) return null;
+    return Object.prototype.hasOwnProperty.call(stored, filename) ? cleanScale(stored[filename]) : null;
+}
+
+// Mirrors `scaled_size` in media_trim.py, for the size the editor announces.
+function scaledSize(width, height, maxSide) {
+    const longest = Math.max(width, height);
+    if (!maxSide || longest <= maxSide) return [width, height];
+    const ratio = maxSide / longest;
+    const even = (side) => Math.max(2, Math.round((side * ratio) / 2) * 2);
+    return [even(width), even(height)];
+}
+
+function storeForFile(node, prop, filename, value) {
+    const map = { ...(node.properties[prop] || {}) };
+    if (value != null) map[filename] = value;
     else delete map[filename];
-    if (Object.keys(map).length) node.properties[MEDIA_TRIM_PROP] = map;
-    else delete node.properties[MEDIA_TRIM_PROP];
+    if (Object.keys(map).length) node.properties[prop] = map;
+    else delete node.properties[prop];
+}
+
+function setMediaEdit(node, filename, trim, scale) {
+    node.properties ||= {};
+    const next = cleanTrim(trim);
+    storeForFile(node, MEDIA_TRIM_PROP, filename, next ? [next.start, next.end] : null);
+    storeForFile(node, MEDIA_SCALE_PROP, filename, cleanScale(scale));
     // Writing the unchanged state back is upstream's own "the library changed":
     // it marks the graph dirty and makes the nodes fed by this loader forget
     // an optimization that was made from the other part of the video.
@@ -101,24 +147,27 @@ function setMediaTrim(node, filename, trim) {
     host?.mediaLoaderRender(node);
 }
 
-/** Forget the windows of files that are no longer in the loader. `state` is what is being written. */
+/** Forget the windows and scales of files that are no longer in the loader. `state` is what is being written. */
 export function pruneMediaTrims(node, state) {
-    const stored = node?.properties?.[MEDIA_TRIM_PROP];
-    if (!stored || typeof stored !== "object") return;
     const videos = new Set(Array.isArray(state?.videos) ? state.videos.map((name) => String(name)) : []);
-    for (const filename of Object.keys(stored)) {
-        if (!videos.has(filename)) delete stored[filename];
+    for (const prop of [MEDIA_TRIM_PROP, MEDIA_SCALE_PROP]) {
+        const stored = node?.properties?.[prop];
+        if (!stored || typeof stored !== "object") continue;
+        for (const filename of Object.keys(stored)) {
+            if (!videos.has(filename)) delete stored[filename];
+        }
+        if (!Object.keys(stored).length) delete node.properties[prop];
     }
-    if (!Object.keys(stored).length) delete node.properties[MEDIA_TRIM_PROP];
 }
 
 /**
- * Add the windows to the `media_state` this prompt sends for a Media Loader:
- * `{"filename": ..., "trim": [start, end]}` on each trimmed video. Only the
- * prompt is touched, never the widget.
+ * Add the windows and scales to the `media_state` this prompt sends for a
+ * Media Loader: `{"filename": ..., "trim": [start, end], "scale": side}` on
+ * each edited video. Only the prompt is touched, never the widget.
  */
 export function applyMediaTrimToPrompt(promptNode, node) {
-    if (!host?.isMediaLoader(node) || !node.properties?.[MEDIA_TRIM_PROP]) return;
+    if (!host?.isMediaLoader(node)) return;
+    if (!node.properties?.[MEDIA_TRIM_PROP] && !node.properties?.[MEDIA_SCALE_PROP]) return;
     const raw = promptNode?.inputs?.media_state;
     if (typeof raw !== "string") return;
     let state = null;
@@ -128,9 +177,14 @@ export function applyMediaTrimToPrompt(promptNode, node) {
     state.videos = state.videos.map((entry) => {
         const filename = String((entry && typeof entry === "object" ? entry.filename : entry) || "");
         const trim = mediaTrimFor(node, filename);
-        if (!trim) return entry;
+        const scale = mediaScaleFor(node, filename);
+        if (!trim && !scale) return entry;
         changed = true;
-        return { ...(entry && typeof entry === "object" ? entry : { filename }), trim: [trim.start, trim.end] };
+        return {
+            ...(entry && typeof entry === "object" ? entry : { filename }),
+            ...(trim ? { trim: [trim.start, trim.end] } : {}),
+            ...(scale ? { scale } : {}),
+        };
     });
     if (changed) promptNode.inputs.media_state = JSON.stringify(state);
 }
@@ -168,7 +222,8 @@ function ensureStyles() {
     style.textContent = `
       .h3-media-trim-badge { position:absolute; right:4px; bottom:4px; z-index:2; padding:2px 4px; border-radius:3px; background:rgba(8,8,8,.78); color:#7fe7d3; font-size:9px; line-height:1.15; font-variant-numeric:tabular-nums; pointer-events:none; }
       .h3-media-loader-card.is-trimmed .h3-media-loader-duration { display:none; }
-      .h3-media-loader-card.is-trimmed { border-color:#2f6f64; }
+      .h3-media-loader-card.is-trimmed, .h3-media-loader-card.is-scaled { border-color:#2f6f64; }
+      .h3-media-scale-badge { position:absolute; right:4px; bottom:19px; z-index:2; padding:2px 4px; border-radius:3px; background:rgba(8,8,8,.78); color:#7fe7d3; font-size:9px; line-height:1.15; font-variant-numeric:tabular-nums; pointer-events:none; }
 
       .h3-trim-overlay { position:fixed; inset:0; z-index:10060; display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box; background:rgba(0,0,0,.62); }
       .h3-trim-dialog {
@@ -202,6 +257,10 @@ function ensureStyles() {
         width:78px; height:24px; box-sizing:border-box; padding:0 5px; border:1px solid rgba(255,255,255,.16); border-radius:5px;
         background:#14161b; color:inherit; font:inherit; text-align:right; font-variant-numeric:tabular-nums; user-select:text;
       }
+      .h3-trim-dialog select {
+        height:24px; box-sizing:border-box; padding:0 4px; border:1px solid rgba(255,255,255,.16); border-radius:5px;
+        background:#14161b; color:inherit; font:inherit; font-variant-numeric:tabular-nums;
+      }
       .h3-trim-timeline { display:flex; flex-direction:column; gap:3px; touch-action:none; }
       .h3-trim-timeline.is-disabled { opacity:.35; pointer-events:none; }
       .h3-trim-ruler { position:relative; height:13px; overflow:hidden; color:#8b909b; font-size:10px; font-variant-numeric:tabular-nums; }
@@ -234,8 +293,8 @@ function showThumbnailAt(card, seconds) {
 
 /**
  * Called after upstream has updated a card: the trimmed length as a badge in
- * place of the file's duration, the window in the tooltip, and the window's
- * first frame as the thumbnail.
+ * place of the file's duration, the scale as a second badge above it, both in
+ * the tooltip, and the window's first frame as the thumbnail.
  */
 export function syncMediaTrimCard(node, card, group, filename) {
     if (group?.type !== "video" || !card) return;
@@ -254,13 +313,28 @@ export function syncMediaTrimCard(node, card, group, filename) {
     } else {
         badge?.remove();
     }
+    const scale = mediaScaleFor(node, filename);
+    let scaleBadge = card.querySelector(".h3-media-scale-badge");
+    card.classList.toggle("is-scaled", Boolean(scale));
+    if (scale) {
+        if (!scaleBadge) {
+            scaleBadge = document.createElement("span");
+            scaleBadge.className = "h3-media-scale-badge";
+            scaleBadge.setAttribute("aria-hidden", "true");
+            card.append(scaleBadge);
+        }
+        scaleBadge.textContent = `≤${scale}`;
+    } else {
+        scaleBadge?.remove();
+    }
     const thumbnailAt = trim ? trim.start : null;
     if ((card.__h3TrimThumbnailAt ?? null) !== thumbnailAt) {
         card.__h3TrimThumbnailAt = thumbnailAt;
         showThumbnailAt(card, thumbnailAt ?? 0);
     }
     // Upstream has just rewritten the title, so this appends to a fresh one.
-    card.title = `${card.title}${trim ? ` · ✂ ${clock(trim.start)}–${clock(trim.end)}` : ""}\n${TEXT.hint}`;
+    const edits = `${trim ? ` · ✂ ${clock(trim.start)}–${clock(trim.end)}` : ""}${scale ? ` · ${TEXT.scale} ≤${scale}px` : ""}`;
+    card.title = `${card.title}${edits}\n${TEXT.hint}`;
 }
 
 /** Called once per card: a video's thumbnail opens the editor on a double click. */
@@ -299,6 +373,7 @@ function openTrimEditor(node, filename) {
     openEditor?.close();
     ensureStyles();
     const saved = mediaTrimFor(node, filename);
+    const savedScale = mediaScaleFor(node, filename);
     const s = {
         duration: NaN, // unknown until the metadata arrives, and for good when the file cannot be played
         start: saved ? saved.start : 0,
@@ -382,6 +457,36 @@ function openTrimEditor(node, filename) {
         make("span", "is-grow"), lengthLabel,
     );
 
+    const scaleRow = make("div", "h3-trim-row");
+    const scaleSelect = make("select");
+    scaleSelect.title = TEXT.scaleHint;
+    const scaleSides = [...new Set([...SCALE_SIDES, ...(savedScale ? [savedScale] : [])])].sort((a, b) => b - a);
+    for (const side of [0, ...scaleSides]) {
+        const option = make("option", "", side ? `${TEXT.scaleSide} ≤ ${side}px` : TEXT.scaleOff);
+        option.value = String(side);
+        scaleSelect.append(option);
+    }
+    scaleSelect.value = String(savedScale || 0);
+    const scaleInfo = make("span", "h3-trim-time h3-trim-muted is-grow");
+    scaleInfo.title = TEXT.scaleHint;
+    scaleRow.append(make("span", "", TEXT.scale), scaleSelect, scaleInfo);
+    const selectedScale = () => cleanScale(scaleSelect.value);
+    // The picture's size is known only where the browser can play the file.
+    const refreshScale = () => {
+        const width = video.videoWidth;
+        const height = video.videoHeight;
+        if (!width || !height) {
+            scaleInfo.textContent = "";
+            return;
+        }
+        const side = selectedScale();
+        const [toWidth, toHeight] = scaledSize(width, height, side);
+        if (!side) scaleInfo.textContent = `${width}×${height}`;
+        else if (toWidth === width && toHeight === height) scaleInfo.textContent = `${width}×${height} (${TEXT.scaleNoop})`;
+        else scaleInfo.textContent = `${width}×${height} → ${toWidth}×${toHeight}`;
+    };
+    scaleSelect.addEventListener("change", refreshScale);
+
     const footer = make("div", "h3-trim-row");
     const fitAllButton = makeButton(TEXT.fitAll);
     const fitSelectionButton = makeButton(TEXT.fitSelection);
@@ -392,7 +497,7 @@ function openTrimEditor(node, filename) {
     const applyButton = makeButton(TEXT.apply, "is-primary");
     footer.append(fitAllButton, fitSelectionButton, make("span", "is-grow"), resetButton, cancelButton, applyButton);
 
-    dialog.append(head, stage, transport, timeline, range, footer);
+    dialog.append(head, stage, transport, timeline, range, scaleRow, footer);
     overlay.append(dialog);
 
     // ---- state --------------------------------------------------------------
@@ -514,6 +619,7 @@ function openTrimEditor(node, filename) {
     };
 
     video.addEventListener("loadedmetadata", () => {
+        refreshScale();
         const duration = Number(video.duration);
         if (!Number.isFinite(duration) || duration <= 0) return;
         s.duration = duration;
@@ -675,14 +781,15 @@ function openTrimEditor(node, filename) {
         // the file is later replaced by a longer one.
         const whole = known() && s.start <= 0.005 && s.end >= s.duration - 0.005;
         close();
-        setMediaTrim(node, filename, whole ? null : { start: s.start, end: s.end });
+        setMediaEdit(node, filename, whole ? null : { start: s.start, end: s.end }, selectedScale());
     };
     closeButton.addEventListener("click", close);
     cancelButton.addEventListener("click", close);
     applyButton.addEventListener("click", apply);
+    // Only the window is given up: the scale is stored as the list shows it.
     resetButton.addEventListener("click", () => {
         close();
-        setMediaTrim(node, filename, null);
+        setMediaEdit(node, filename, null, selectedScale());
     });
     overlay.addEventListener("pointerdown", (event) => {
         if (event.target === overlay) close();
@@ -711,6 +818,8 @@ function openTrimEditor(node, filename) {
             if (event.key === "Enter") event.target.blur();
             return;
         }
+        // The list keeps its own keys (arrows, space, letters).
+        if (event.target === scaleSelect) return;
         if (event.ctrlKey || event.metaKey || event.altKey) return;
         const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
         if (key === " ") {

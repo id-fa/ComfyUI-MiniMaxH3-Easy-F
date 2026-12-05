@@ -2777,11 +2777,11 @@ def _media_loader_load_audio(path: str) -> dict[str, Any]:
     }
 
 
-def _media_loader_load_video(path: str, trim=None) -> dict[str, Any]:
+def _media_loader_load_video(path: str, edit=None) -> dict[str, Any]:
     """Decode a selected video into a Comfy-cacheable media payload."""
     try:
-        # Fork: a trimmed video decodes only its window (media_trim.py).
-        components = media_trim.video_components(InputImpl.VideoFromFile, path, trim)
+        # Fork: a trimmed video decodes only its window, a scaled one at its size (media_trim.py).
+        components = media_trim.video_components(InputImpl.VideoFromFile, path, edit)
     except Exception as exc:
         raise ValueError(
             f"Media Loader could not read video file {os.path.basename(path)!r}: {exc}"
@@ -2858,8 +2858,8 @@ class MiniMaxH3EasyMediaLoader:
 
     def load(self, media_state=""):
         state = _media_loader_normalize_state(media_state)
-        # Fork: the `trim` keys the normalization above drops (media_trim.py).
-        trims = media_trim.trims_from_state(media_state)
+        # Fork: the `trim` / `scale` keys the normalization above drops (media_trim.py).
+        edits = media_trim.edits_from_state(media_state)
         items: list[_MediaInput] = []
         input_index = 0
         for media_type, _maximum in MEDIA_LOADER_GROUPS:
@@ -2873,7 +2873,7 @@ class MiniMaxH3EasyMediaLoader:
                 elif media_type == "audio":
                     value = _media_loader_load_audio(path)
                 else:
-                    value = _media_loader_load_video(path, trims.get(filename))
+                    value = _media_loader_load_video(path, edits.get(filename))
                 input_index += 1
                 items.append(_MediaInput(input_index, media_type, value))
         return (MiniMaxH3MediaBundle(tuple(items)),)

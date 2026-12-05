@@ -509,7 +509,7 @@ the server, and upstream's `media_state` is untouched.
 
 ---
 
-## Trimming a Media Loader video
+## Trimming and downscaling a Media Loader video
 
 Upstream's **Media Loader** always loads a video file whole. A long recording
 therefore has to be cut in another program first - and until it is, every frame
@@ -557,9 +557,41 @@ Notes:
   `start_time` (the one that added the Trim Video node); on an older one a
   trimmed video fails with a message saying so.
 
+### Downscaling
+
+The same editor has a **Downscale** list: *Original size*, or a limit for the
+video's **long side** (1920 down to 384 px). Beside it the editor shows what
+that does to this file, for example `3840×2160 → 1280×720`.
+
+Upstream's loader decodes every frame at the file's own size, and ComfyUI holds
+them all as one float tensor: 15 seconds of 4K at 24 fps is about 36 GB of RAM
+before the node that resizes them to the generation size is ever reached. With a
+limit set, each frame is scaled down the moment it is decoded, so only one
+full-size frame exists at a time.
+
+- The file is not changed and nothing is re-encoded; the limit can be changed
+  or removed at any time. It is independent of the trim: **Apply** and **Use
+  the whole video** both store what the list shows.
+- A video whose long side is already within the limit is left exactly as it is
+  (it is never enlarged). The aspect ratio is kept and both sides are rounded to
+  even numbers.
+- A scaled video shows `≤1280` (its limit) on the card, above the duration.
+- The picture's size is known only where the browser can play the file; for
+  other containers the list still works, without the preview of the result.
+- Scaling is an area average of the decoded frame, applied after the rotation
+  the file asks for. The prompt optimizer's stills are sampled from the file as
+  before and are not affected.
+- In an API-format export it is `"scale": 1280` on the video's entry in
+  `media_state`.
+- The memory is saved by wrapping a private method of ComfyUI's decoder
+  (`VideoFromFile._decode_frames`). On a ComfyUI that does not have it the
+  frames are resized after decoding instead - the result is the same, the
+  memory is not saved, and the console says so.
+
 ### Scope
 
-`media_trim.py` (`trims_from_state`, `video_components`, `normalize_trim`), called
+`media_trim.py` (`edits_from_state`, `video_components`, `normalize_trim`,
+`normalize_scale`, `scaled_size`), called
 from `MiniMaxH3EasyMediaLoader.load`, `_media_loader_load_video` and
 `_optimizer_media_parts` in `nodes.py`; the `window` argument of
 `video_still_parts` in `optimizer_backends.py`; `web/minimax_h3_easy_f_trim.js`,
