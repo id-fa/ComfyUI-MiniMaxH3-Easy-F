@@ -1007,7 +1007,19 @@ function setLocalizedSlotLabel(slot, label) {
     slot.localized_name = label;
 }
 
+// Fork: the title is the user's. Upstream rewrote it here on every configure, so a renamed node lost
+// its name when the workflow was reopened; labels are still localized, the title is put back.
 function localizeNodeInstance(node) {
+    if (!node) return;
+    const title = node.title;
+    try {
+        localizeNodeLabels(node);
+    } finally {
+        node.title = title;
+    }
+}
+
+function localizeNodeLabels(node) {
     if (!node) return;
     if (isImageOutput(node)) {
         node.title = ZH_BROWSER ? "MiniMax H3 Easy \u56fe\u7247\u8f93\u51fa" : "MiniMax H3 Easy Image Output";

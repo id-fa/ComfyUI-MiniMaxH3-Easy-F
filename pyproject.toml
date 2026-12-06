@@ -1,7 +1,7 @@
 [project]
 name = "h3-easy-f"
 description = "A fork of ComfyUI-MiniMaxH3-Easy (nkxx188/ComfyUI-MiniMaxH3-Easy). Streamlined MiniMax H3 video generation and H3 Image generation/editing workflows for ComfyUI."
-version = "1.4.1-mod4"
+version = "1.4.1-mod5"
 license = { file = "LICENSE" }
 dependencies = ["requests", "psutil"]
 

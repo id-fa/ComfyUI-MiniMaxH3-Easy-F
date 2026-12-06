@@ -16,7 +16,6 @@ const ZH = String(globalThis.navigator?.language || "").toLowerCase().startsWith
 export const MEDIA_SWITCH_CLASS = "MiniMaxH3EasyMediaSwitch";
 const MEDIA_SWITCH_INPUT_RE = /^media_bundle_(\d+)$/;
 const TEXT = {
-    switchTitle: ZH ? "MiniMax H3 Easy 媒体切换" : "MiniMax H3 Easy Media Switch",
     mediaBundle: ZH ? "媒体包" : "Media bundle",
 };
 
@@ -241,7 +240,7 @@ export function syncMediaLoaderFilenameWidgets(node) {
 }
 
 function localizeMediaSwitch(node) {
-    node.title = TEXT.switchTitle;
+    // The title is left alone: it is the user's to rename (see localizeNodeInstance).
     for (const input of node.inputs || []) {
         const match = MEDIA_SWITCH_INPUT_RE.exec(String(input.name || ""));
         if (match) host?.setLocalizedSlotLabel(input, `${TEXT.mediaBundle} ${match[1]}`);

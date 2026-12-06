@@ -23,6 +23,14 @@ the **H3-Easy-F** category of the node menu instead of upstream's
 `video/MinimaxH3`). Node names and class ids are upstream's, so workflows are
 unaffected.
 
+**Node titles are yours to rename.** Upstream sets every node's title to its
+localized default each time a workflow is loaded, so a renamed node went back to
+its default name when the workflow was reopened. This fork leaves titles alone:
+a renamed node keeps its name, and a new node is titled with its (English) node
+name in every browser language. Widget and socket labels are still localized.
+(`localizeNodeInstance` in `web/minimax_h3_easy_ui.js`,
+`web/minimax_h3_easy_f_media.js`; hard refresh.)
+
 ---
 
 ## Who may call the prompt optimizer routes
