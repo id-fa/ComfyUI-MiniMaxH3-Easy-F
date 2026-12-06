@@ -55,7 +55,7 @@ from comfy_api.latest import InputImpl, Types
 from comfy_execution.graph_utils import ExecutionBlocker
 from comfy_extras import nodes_audio, nodes_custom_sampler
 from comfy_extras import nodes_minimax_h3 as h3
-from . import conditioning_extras, media_trim, optimizer_backends, optimizer_guard, text_encoder_device
+from . import conditioning_extras, media_trim, optimizer_backends, optimizer_guard, segment_encode, text_encoder_device
 from .h3_latent_upscaler import MiniMaxH3EasyLatentUpscaler3D, scan_models as scan_latent_upscaler_models
 from .sampling_strategies import (
     SAMPLING_PLAN_TYPE,
@@ -7485,14 +7485,9 @@ class MiniMaxH3EasySegmentDecode:
 
         def start_video(frame: torch.Tensor):
             height, width = int(frame.shape[0]), int(frame.shape[1])
-            args = [
-                _segment_ffmpeg_path(), "-y", "-loglevel", "error",
-                "-f", "rawvideo", "-pix_fmt", "rgb24",
-                "-s", f"{width}x{height}", "-r", str(h3.FPS), "-i", "-",
-                "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-                "-pix_fmt", "yuv420p", "-movflags", "+faststart", raw_video_path,
-            ]
-            return subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            # Fork: encoded in process with PyAV instead of an ffmpeg subprocess. The writer has
+            # Popen's shape, so the loop below is upstream's.
+            return segment_encode.VideoWriter(raw_video_path, width, height, h3.FPS)
 
         try:
             for index, sample in enumerate(segments.samples, start=1):
@@ -7563,19 +7558,14 @@ class MiniMaxH3EasySegmentDecode:
             if os.path.isfile(raw_audio_path) and os.path.getsize(raw_audio_path) > 0:
                 if not audio_channels or not audio_sample_rate:
                     raise RuntimeError("Unable to determine streamed audio format")
-                mux_args = [
-                    _segment_ffmpeg_path(), "-y", "-loglevel", "error",
-                    "-i", raw_video_path,
-                    "-f", "f32le", "-ar", str(audio_sample_rate), "-ac", str(audio_channels),
-                    "-i", raw_audio_path,
-                    "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-                    "-c:a", "aac", "-t", f"{delivered_total / float(h3.FPS):.6f}",
-                    "-movflags", "+faststart", final_video_path,
-                ]
-                mux = subprocess.run(mux_args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-                if mux.returncode != 0:
-                    detail = mux.stderr.decode("utf-8", "replace").strip()
-                    raise RuntimeError(f"Streaming Context Segment audio mux failed: {detail}")
+                # Fork: muxed in process with PyAV instead of an ffmpeg subprocess.
+                try:
+                    segment_encode.mux_pcm_audio(
+                        raw_video_path, raw_audio_path, audio_sample_rate, audio_channels,
+                        delivered_total / float(h3.FPS), final_video_path,
+                    )
+                except Exception as exc:
+                    raise RuntimeError(f"Streaming Context Segment audio mux failed: {exc}") from exc
                 output_path = final_video_path
 
             stream_video = InputImpl.VideoFromFile(output_path)

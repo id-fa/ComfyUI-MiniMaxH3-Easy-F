@@ -21,7 +21,7 @@ There is no build system, no test suite and no linter.
 
 **Fork code goes in fork-owned files. Upstream's files get hooks, not features.**
 
-- Python: a new module per area (`optimizer_guard.py`, `optimizer_backends.py`, `media_trim.py`,
+- Python: a new module per area (`optimizer_guard.py`, `optimizer_backends.py`, `media_trim.py`, `segment_encode.py`,
   `text_encoder_device.py`), imported by
   `nodes.py`. A fork module must not import `nodes.py`; what it needs from the settings it reads from
   the file itself (`stored_owner_settings`, `stored_settings`).
@@ -363,6 +363,24 @@ upstream's body (`_load_text_encoder_default`).
 - **Node titles are not localized** (user's decision, 2026-12-06): the same wrapper puts the title back
   after upstream's `localizeNodeLabels` assigns it, because that assignment ran on every configure and
   undid a rename. Do not "fix" a new node's English title in a Chinese browser.
+
+## Segment Decode encodes in process (`segment_encode.py`)
+
+Upstream's `MiniMaxH3EasySegmentDecode._decode_streaming` pipes frames to an `ffmpeg` subprocess and
+runs a second one to mux the audio. Both are replaced with PyAV (user's request, 2026-12-07).
+
+- **`VideoWriter` has `subprocess.Popen`'s shape on purpose** (`stdin.write` / `stdin.close` /
+  `stderr.read` / `wait` / `kill`): the hook is the one `return` in `start_video`, and upstream's
+  loop, its error check and its cleanup are untouched. Errors come out of `write` / `close` as
+  exceptions; `wait` always returns 0.
+- The rgb -> yuv420p conversion is done explicitly with bicubic, which is what the ffmpeg command
+  line used; leaving it to the encoder is bilinear and measurably softer in chroma.
+- `mux_pcm_audio` keeps upstream's two-file design (video first, then the PCM file) because the audio
+  format is not known until the first segment's audio is decoded, after its frames were encoded, and
+  a stream cannot be added once the header is written. It feeds audio in step with the video packets
+  so the MP4 is interleaved.
+- `_segment_ffmpeg_path` and `import subprocess` are dead code left in `nodes.py` to keep the diff
+  small. When merging upstream, a new `subprocess` / `_segment_ffmpeg_path` use is a new hook to make.
 
 ## LoRA on the bundle (`nodes_fork.py`)
 

@@ -14,7 +14,7 @@ on purpose: the `optimizer_clip` node input (see *Prompt optimization with a
 ComfyUI text encoder*); a workflow that still has that socket loses it on load.
 
 Fork code lives in its own files (`optimizer_guard.py`, `optimizer_backends.py`,
-`conditioning_extras.py`, `media_trim.py`, `text_encoder_device.py`, `nodes_fork.py`, `web/minimax_h3_easy_f_*.js`) and is hooked into upstream's files through
+`conditioning_extras.py`, `media_trim.py`, `text_encoder_device.py`, `segment_encode.py`, `nodes_fork.py`, `web/minimax_h3_easy_f_*.js`) and is hooked into upstream's files through
 short calls marked `Fork:`, so that later upstream releases can be merged.
 
 The pack is named **H3-Easy-F** (project name `h3-easy-f`), and its nodes are in
@@ -30,6 +30,28 @@ a renamed node keeps its name, and a new node is titled with its (English) node
 name in every browser language. Widget and socket labels are still localized.
 (`localizeNodeInstance` in `web/minimax_h3_easy_ui.js`,
 `web/minimax_h3_easy_f_media.js`; hard refresh.)
+
+---
+
+## Segment Decode without an FFmpeg executable
+
+Upstream's **Segment Decode** pipes the decoded frames to an `ffmpeg`
+executable (the one `imageio-ffmpeg` ships, or one on `PATH`) and runs it a
+second time to add the audio; its README lists FFmpeg as a requirement. This
+fork encodes and muxes inside the ComfyUI process with **PyAV**, which ComfyUI
+itself requires. No executable is looked up and no process is started, so
+`imageio-ffmpeg`, an `ffmpeg` on `PATH` and `VHS_FORCE_FFMPEG_PATH` no longer
+matter to this node.
+
+The result is the same kind of file: H.264 (`libx264`, preset `veryfast`,
+CRF 18, `yuv420p`), AAC audio, fast-start MP4, still written one segment at a
+time. An encoding failure is now reported as the exception itself rather than
+as FFmpeg's error output.
+
+### Scope
+
+`segment_encode.py`, called from `MiniMaxH3EasySegmentDecode._decode_streaming`
+in `nodes.py`. **Restart ComfyUI.**
 
 ---
 
