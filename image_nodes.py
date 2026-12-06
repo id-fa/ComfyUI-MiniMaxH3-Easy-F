@@ -319,13 +319,15 @@ class MiniMaxH3EasyImageLoader:
             "image_vae": (easy._vae_choices(("minimax_h3_image_vae",), "minimax_h3_image_vae_fp16.safetensors"), {
                 "default": "minimax_h3_image_vae_fp16.safetensors",
             }),
-        }}
+        # Fork: optional and last, so saved workflows keep their widget values.
+        }, "optional": {easy.text_encoder_device.INPUT_NAME: easy.text_encoder_device.input_spec()}}
 
-    def load(self, image_model, text_encoder, image_vae):
+    # Fork: text_encoder_device.
+    def load(self, image_model, text_encoder, image_vae, text_encoder_device="default"):
         if not hasattr(h3, "MiniMaxH3ImageConditioning"):
             raise RuntimeError("H3 Image requires ComfyUI 0.45.0 or newer. Please update ComfyUI.")
         model = easy._load_gguf_unet(image_model) if easy._is_gguf_file(image_model) else nodes.UNETLoader().load_unet(image_model, "default")[0]
-        clip = easy._load_text_encoder(text_encoder)
+        clip = easy._load_text_encoder(text_encoder, text_encoder_device)
         vae, = nodes.VAELoader().load_vae(image_vae)
         return (MiniMaxH3ImageBundle(model, clip, vae),)
 

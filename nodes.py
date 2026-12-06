@@ -55,7 +55,7 @@ from comfy_api.latest import InputImpl, Types
 from comfy_execution.graph_utils import ExecutionBlocker
 from comfy_extras import nodes_audio, nodes_custom_sampler
 from comfy_extras import nodes_minimax_h3 as h3
-from . import conditioning_extras, media_trim, optimizer_backends, optimizer_guard
+from . import conditioning_extras, media_trim, optimizer_backends, optimizer_guard, text_encoder_device
 from .h3_latent_upscaler import MiniMaxH3EasyLatentUpscaler3D, scan_models as scan_latent_upscaler_models
 from .sampling_strategies import (
     SAMPLING_PLAN_TYPE,
@@ -2521,7 +2521,13 @@ def _load_gguf_unet(model_name: str):
     return loader.load_unet(model_name)[0]
 
 
-def _load_text_encoder(text_encoder: str):
+# Fork: the loader nodes' text_encoder_device choice, see text_encoder_device.py.
+def _load_text_encoder(text_encoder: str, device: str = text_encoder_device.DEFAULT):
+    with text_encoder_device.forced(device):
+        return _load_text_encoder_default(text_encoder)
+
+
+def _load_text_encoder_default(text_encoder: str):
     if not _is_gguf_file(text_encoder):
         return nodes.CLIPLoader().load_clip(text_encoder, "minimax", "default")[0]
 
@@ -3170,16 +3176,19 @@ class MiniMaxH3EasyLoader:
                 "video_vae": (_vae_choices(("minimax_h3_video_vae",), "minimax_h3_video_vae_fp16.safetensors"),),
                 "audio_vae": (_vae_choices(("minimax_h3_audio_vae",), "minimax_h3_audio_vae_fp32.safetensors"),),
             },
+            # Fork: optional and last, so saved workflows keep their widget values.
+            "optional": {text_encoder_device.INPUT_NAME: text_encoder_device.input_spec()},
         }
 
     @classmethod
     def IS_CHANGED(cls, **kwargs):
         return "|".join(str(kwargs.get(key, "")) for key in ("fl2va_model", "ref2va_model", "text_encoder", "video_vae", "audio_vae"))
 
-    def load(self, fl2va_model, ref2va_model, text_encoder, video_vae, audio_vae):
+    # Fork: text_encoder_device.
+    def load(self, fl2va_model, ref2va_model, text_encoder, video_vae, audio_vae, text_encoder_device="default"):
         if _is_none_model(fl2va_model) and _is_none_model(ref2va_model):
             raise ValueError("Select at least one MiniMax H3 transformer: FL2VA or REF2VA.")
-        clip = _load_text_encoder(text_encoder)
+        clip = _load_text_encoder(text_encoder, text_encoder_device)
         video_vae_obj, = nodes.VAELoader().load_vae(video_vae)
         audio_vae_obj, = nodes.VAELoader().load_vae(audio_vae)
         _validate_h3_vae_roles(video_vae_obj, audio_vae_obj, video_vae, audio_vae)

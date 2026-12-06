@@ -14,7 +14,7 @@ on purpose: the `optimizer_clip` node input (see *Prompt optimization with a
 ComfyUI text encoder*); a workflow that still has that socket loses it on load.
 
 Fork code lives in its own files (`optimizer_guard.py`, `optimizer_backends.py`,
-`conditioning_extras.py`, `media_trim.py`, `nodes_fork.py`, `web/minimax_h3_easy_f_*.js`) and is hooked into upstream's files through
+`conditioning_extras.py`, `media_trim.py`, `text_encoder_device.py`, `nodes_fork.py`, `web/minimax_h3_easy_f_*.js`) and is hooked into upstream's files through
 short calls marked `Fork:`, so that later upstream releases can be merged.
 
 The pack is named **H3-Easy-F** (project name `h3-easy-f`), and its nodes are in
@@ -30,6 +30,59 @@ a renamed node keeps its name, and a new node is titled with its (English) node
 name in every browser language. Widget and socket labels are still localized.
 (`localizeNodeInstance` in `web/minimax_h3_easy_ui.js`,
 `web/minimax_h3_easy_f_media.js`; hard refresh.)
+
+---
+
+## Text encoder device
+
+Upstream's **Loader** and **Image Loader** load the text encoder wherever
+ComfyUI decides: on the GPU when the VRAM state allows it, otherwise on the CPU.
+Both nodes now have a **text_encoder_device** option:
+
+| Value | Effect |
+|---|---|
+| `default` | ComfyUI decides, as upstream does. |
+| `cpu` | The encoder is loaded into system RAM and runs there (the same as `device: cpu` on ComfyUI's own Load CLIP). Encoding the prompt is slower, but the encoder never takes VRAM from the video model. |
+| `gpu` | The encoder runs on the GPU even when ComfyUI would have picked the CPU (`--lowvram`, a GPU without fp16). ComfyUI still moves it out of VRAM between uses. |
+
+It applies to `.safetensors` and GGUF encoders alike. Workflows saved before the
+option existed load with `default`. A **Model Adapter** takes an already loaded
+CLIP, so the device is chosen on the node that loaded it. The text encoder the
+prompt optimizer uses (the `clip` format) is not affected.
+
+### Scope
+
+`text_encoder_device.py`, called from `_load_text_encoder` in `nodes.py`; the
+optional input on `MiniMaxH3EasyLoader` (`nodes.py`) and
+`MiniMaxH3EasyImageLoader` (`image_nodes.py`); its label in
+`web/minimax_h3_easy_f_labels.js`. **Restart ComfyUI and hard refresh.**
+
+---
+
+## LoRA on the model bundle
+
+Upstream applies LoRAs after the main node: its `Model` output goes through
+ComfyUI's Load LoRA nodes on the way to the sampler. That still works.
+
+A new node, **MiniMax H3 Easy LoRA**, does it on the bundle instead: `h3_bundle`
+in, `h3_bundle` out, with a **LoRA** file (from `models/loras`) and a
+**Strength**. Put it between the **Loader** (or **Model Adapter**) and the main
+node, and chain several for several LoRAs.
+
+- The LoRA is applied to the transformer the workflow ends up using, FL2VA or
+  REF2VA, when the main node asks for it. Everything fed from that bundle gets
+  the patched model, with no LoRA node to repeat on each `Model` wire.
+- Model only, like Load LoRA (Model Only): the text encoder is not patched.
+- Strength `0` passes the bundle through untouched.
+- Changing the LoRA or its strength re-runs this node only. The Loader's text
+  encoder, VAEs and transformer stay loaded.
+- It is for the video bundle; the H3 Image bundle is a different type and has no
+  such node.
+
+### Scope
+
+`nodes_fork.py` (`MiniMaxH3EasyBundleLora`, `_LoraBundle`); its labels in
+`web/minimax_h3_easy_f_labels.js`. **Restart ComfyUI and hard refresh.**
 
 ---
 

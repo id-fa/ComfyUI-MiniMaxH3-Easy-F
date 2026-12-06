@@ -52,6 +52,7 @@ import {
     serializePromptTabs,
     syncPromptTabStrip,
 } from "./minimax_h3_easy_f_tabs.js";
+import { localizeForkWidgets } from "./minimax_h3_easy_f_labels.js";
 
 // Fork: minimax_h3_easy_f_media.js resolves what is behind a Media Bridge or a
 // Media Switch, and needs these from this file (function declarations, so they
@@ -1014,6 +1015,7 @@ function localizeNodeInstance(node) {
     const title = node.title;
     try {
         localizeNodeLabels(node);
+        localizeForkWidgets(node);
     } finally {
         node.title = title;
     }

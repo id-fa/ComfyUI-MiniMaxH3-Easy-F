@@ -21,7 +21,8 @@ There is no build system, no test suite and no linter.
 
 **Fork code goes in fork-owned files. Upstream's files get hooks, not features.**
 
-- Python: a new module per area (`optimizer_guard.py`, `optimizer_backends.py`, `media_trim.py`), imported by
+- Python: a new module per area (`optimizer_guard.py`, `optimizer_backends.py`, `media_trim.py`,
+  `text_encoder_device.py`), imported by
   `nodes.py`. A fork module must not import `nodes.py`; what it needs from the settings it reads from
   the file itself (`stored_owner_settings`, `stored_settings`).
 - JS: a new file under `web/` named `minimax_h3_easy_f_*.js`, imported by `web/minimax_h3_easy_ui.js`.
@@ -341,6 +342,43 @@ node.properties["minimax_h3_prompt_tabs"] = { index, force, tabs: [{ label, fiel
 - `MiniMaxH3EasySelectedVideoContext.INPUT_TYPES` builds on `super()`, so the fork's main-node-only
   inputs are filtered out there (`conditioning_extras.is_main_node_only_input`). A new fork input on
   the main node needs adding to that function, or it appears on that node as a dead socket.
+
+## Text encoder device (`text_encoder_device.py`)
+
+`text_encoder_device` (`default` / `cpu` / `gpu`) is an optional input, last, on `MiniMaxH3EasyLoader`
+and `MiniMaxH3EasyImageLoader`. Both load through `nodes._load_text_encoder`, now a wrapper around
+upstream's body (`_load_text_encoder_default`).
+
+- **The choice is applied by replacing `comfy.model_management.text_encoder_device` /
+  `text_encoder_offload_device` for the duration of the load** (`forced`), not by passing
+  `model_options`: ComfyUI-GGUF's `CLIPLoaderGGUF.load_clip` takes no device and builds its own
+  options, and `comfy.sd.CLIP.__init__` reads those two functions when the options have no device.
+  The device is then kept in the model patcher, so nothing is needed after the load. The functions are
+  process-wide, hence the lock; a text encoder another thread builds during the block (the optimizer's
+  `clip` backend from the editor) would get the same device.
+- The optimizer's `clip` backend does not use it on purpose: it generates text, which is not usable on
+  a CPU.
+- The widget's label is in `web/minimax_h3_easy_f_labels.js` (`localizeForkWidgets`, called from the
+  `localizeNodeInstance` wrapper), the place for labels of fork widgets on upstream's nodes.
+- **Node titles are not localized** (user's decision, 2026-12-06): the same wrapper puts the title back
+  after upstream's `localizeNodeLabels` assigns it, because that assignment ran on every configure and
+  undid a rename. Do not "fix" a new node's English title in a Chinese browser.
+
+## LoRA on the bundle (`nodes_fork.py`)
+
+`MiniMaxH3EasyBundleLora` takes and returns `MINIMAX_H3_BUNDLE` (user's design, 2026-12-06, chosen over
+LoRA inputs on the Loader: changing those would re-run the Loader and reload the text encoder and VAEs).
+
+- `_LoraBundle` **subclasses** `MiniMaxH3Bundle`, because every consumer in `nodes.py` checks
+  `isinstance`. It copies the dataclass fields (the same clip / VAE objects) and overrides only
+  `model_for`, which always asks the source bundle - that one owns the lazy load and the FL2VA / REF2VA
+  switch - and patches what comes back with `comfy.sd.load_lora_for_models(model, None, ...)`.
+- The patched clone is cached per bundle and reused while the source returns the same model object: a
+  fresh clone has a new patch id and ComfyUI would re-patch the whole transformer on every run. It is
+  dropped *before* asking the source when the role changes, so a Loader can free the other transformer.
+- If upstream adds a field or a second model accessor to `MiniMaxH3Bundle`, check it here: fields are
+  copied through `dataclasses.fields`, but a new accessor would return the unpatched model.
+- Labels: `web/minimax_h3_easy_f_labels.js`.
 
 ## Testing the frontend
 

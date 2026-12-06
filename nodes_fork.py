@@ -6,6 +6,13 @@ this module.
 
 from __future__ import annotations
 
+import dataclasses
+import logging
+
+import comfy.sd
+import comfy.utils
+import folder_paths
+
 from . import nodes as easy
 
 # Duplicated in web/minimax_h3_easy_f_media.js (the input name pattern there
@@ -54,10 +61,94 @@ class MiniMaxH3EasyMediaSwitch:
         return (easy.MiniMaxH3MediaBundle(()),)
 
 
+class _LoraBundle(easy.MiniMaxH3Bundle):
+    """A bundle whose transformer is another bundle's with one LoRA on top.
+
+    A subclass because every consumer checks ``isinstance(..., MiniMaxH3Bundle)``;
+    the text encoder and the VAEs are the source's own objects. Only ``model_for``
+    differs, and it asks the source every time: the source owns the lazy load and
+    the FL2VA / REF2VA switch (a Loader) or the connected models (a Model Adapter).
+    """
+
+    @classmethod
+    def over(cls, source, lora_name: str, strength: float):
+        bundle = cls(**{
+            field.name: getattr(source, field.name) for field in dataclasses.fields(easy.MiniMaxH3Bundle)
+        })
+        bundle._lora_source = source
+        bundle._lora_name = lora_name
+        bundle._lora_strength = strength
+        bundle._lora_kind = ""
+        bundle._lora_base = None
+        bundle._lora_model = None
+        return bundle
+
+    def model_for(self, kind: str):
+        kind = "ref2va" if kind == "ref2va" else "fl2va"
+        with self._lock:
+            if self._lora_kind != kind:
+                # Let go before asking: a Loader frees the other transformer when
+                # the role changes, and the patched clone would keep it alive.
+                self._lora_base = None
+                self._lora_model = None
+            base = self._lora_source.model_for(kind)
+            # The patched clone is kept, not rebuilt per run: a new clone has a new
+            # patch id, and ComfyUI would re-patch the whole transformer for it.
+            if self._lora_model is None or self._lora_base is not base:
+                path = folder_paths.get_full_path_or_raise("loras", self._lora_name)
+                lora = comfy.utils.load_torch_file(path, safe_load=True)
+                self._lora_model = comfy.sd.load_lora_for_models(base, None, lora, self._lora_strength, 0)[0]
+                self._lora_base = base
+                logging.info(
+                    "MiniMax H3 Easy: applied LoRA %s (strength %s) to the %s model",
+                    self._lora_name, self._lora_strength, kind,
+                )
+            self._lora_kind = kind
+            return self._lora_model
+
+
+class MiniMaxH3EasyBundleLora:
+    CATEGORY = CATEGORY
+    FUNCTION = "apply"
+    RETURN_TYPES = ("MINIMAX_H3_BUNDLE",)
+    RETURN_NAMES = ("h3_bundle",)
+    DESCRIPTION = (
+        "Apply a LoRA to the transformer of a MiniMax H3 bundle, whichever of FL2VA / REF2VA the "
+        "workflow ends up using. Model only: the text encoder is not patched. Chain several of "
+        "these for several LoRAs."
+    )
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "h3_bundle": ("MINIMAX_H3_BUNDLE",),
+                "lora_name": (folder_paths.get_filename_list("loras"), {"tooltip": "The LoRA file, from models/loras."}),
+                "strength": ("FLOAT", {
+                    "default": 1.0, "min": -100.0, "max": 100.0, "step": 0.01,
+                    "tooltip": "How strongly the LoRA changes the model. 0 passes the bundle through unchanged.",
+                }),
+            },
+        }
+
+    def apply(self, h3_bundle, lora_name, strength):
+        if not isinstance(h3_bundle, easy.MiniMaxH3Bundle):
+            raise ValueError("Connect a MiniMax H3 bundle (from the Loader or the Model Adapter).")
+        strength = float(strength)
+        if strength == 0:
+            return (h3_bundle,)
+        # Checked here so a missing file fails on this node, not on the main node
+        # that asks for the model later.
+        folder_paths.get_full_path_or_raise("loras", lora_name)
+        return (_LoraBundle.over(h3_bundle, lora_name, strength),)
+
+
 NODE_CLASS_MAPPINGS = {
     "MiniMaxH3EasyMediaSwitch": MiniMaxH3EasyMediaSwitch,
+    "MiniMaxH3EasyBundleLora": MiniMaxH3EasyBundleLora,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "MiniMaxH3EasyMediaSwitch": "MiniMax H3 Easy Media Switch",
+    "MiniMaxH3EasyBundleLora": "MiniMax H3 Easy LoRA",
 }
