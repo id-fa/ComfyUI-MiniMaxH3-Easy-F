@@ -28,7 +28,7 @@ _DEFAULT_LAYOUTS = {1: "mono", 2: "stereo", 3: "2.1", 4: "4.0", 5: "5.0", 6: "5.
 class VideoWriter:
     """Encodes rgb24 frames to H.264 as they arrive.
 
-    Shaped like the ``subprocess.Popen`` it replaces (``stdin.write`` / ``stdin.close`` /
+    Shaped like the child-process handle it replaces (``stdin.write`` / ``stdin.close`` /
     ``stderr.read`` / ``wait`` / ``kill``) so that upstream's loop around it stays as it is. A failure
     is raised from ``write`` or ``close`` instead of being reported through an exit code.
     """

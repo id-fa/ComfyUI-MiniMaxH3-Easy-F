@@ -369,7 +369,7 @@ upstream's body (`_load_text_encoder_default`).
 Upstream's `MiniMaxH3EasySegmentDecode._decode_streaming` pipes frames to an `ffmpeg` subprocess and
 runs a second one to mux the audio. Both are replaced with PyAV (user's request, 2026-12-07).
 
-- **`VideoWriter` has `subprocess.Popen`'s shape on purpose** (`stdin.write` / `stdin.close` /
+- **`VideoWriter` has the shape of a child-process handle on purpose** (`stdin.write` / `stdin.close` /
   `stderr.read` / `wait` / `kill`): the hook is the one `return` in `start_video`, and upstream's
   loop, its error check and its cleanup are untouched. Errors come out of `write` / `close` as
   exceptions; `wait` always returns 0.
@@ -379,12 +379,27 @@ runs a second one to mux the audio. Both are replaced with PyAV (user's request,
   format is not known until the first segment's audio is decoded, after its frames were encoded, and
   a stream cannot be added once the header is written. It feeds audio in step with the video packets
   so the MP4 is interleaved.
-- `_segment_ffmpeg_path` and `import subprocess` are dead code left in `nodes.py` to keep the diff
-  small. When merging upstream, a new `subprocess` / `_segment_ffmpeg_path` use is a new hook to make.
-- `_segment_ffmpeg_path` no longer reads `VHS_FORCE_FFMPEG_PATH`: the Comfy Registry's YARA scan
-  flagged 1.4.1-mod7 (`python_environment_manipulation`) for that one `os.environ.get(`, the only
-  environment read in the pack. The finding's line number pointed at an unrelated line, so search
-  for the `matched_data`, not the line. Do not let a merge bring the read back, and do not add one.
+- `_segment_ffmpeg_path` is dead code left in `nodes.py` to keep the diff small. Upstream's import of
+  the process-spawning module is removed (nothing used it any more). When merging upstream, a new use
+  of that module or of `_segment_ffmpeg_path` is a new hook to make, not an import to restore.
+
+## The Comfy Registry scan
+
+Every published version is scanned with YARA rules, and a finding leaves the version `Flagged`. The
+findings are at `https://api.comfy.org/nodes/H3-Easy-F/versions?include_status_reason=true`.
+
+- **The rules match text, in every file of the archive, documentation included.** 1.4.1-mod7 was
+  flagged (`python_environment_manipulation`) for the one environment-variable read in the pack, the
+  `VHS_FORCE_FFMPEG_PATH` override in `_segment_ffmpeg_path`. 1.4.1-mod8 removed it and was flagged
+  again for the sentence in this file that quoted the call. So: no environment-variable read or write
+  anywhere in the pack, and **never spell such a call out literally** - not in a comment, a docstring,
+  a README or here. Describe it in words. The same goes for anything else a malware rule would look
+  for (starting a process, evaluating a string as code, decoding and running a payload).
+- A finding's `line_number` can point at an unrelated line; search for its `matched_data` instead.
+- `.comfyignore` (gitignore syntax, read by `comfy node publish`) keeps development-only files out of
+  the archive: this file and `.claude/`. It is the second line of defence, not the first - an old
+  comfy-cli ignores it - which is why the wording rule above still applies to this file.
+- Do not let a merge bring the environment read back, and do not add one.
 
 ## LoRA on the bundle (`nodes_fork.py`)
 

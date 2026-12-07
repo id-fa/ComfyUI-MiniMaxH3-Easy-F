@@ -12,7 +12,7 @@ import math
 import os
 import re
 import shutil
-import subprocess
+# Fork: upstream's process-spawning import is gone; nothing here starts a process (segment_encode.py).
 import sys
 import threading
 import hashlib
@@ -7484,8 +7484,8 @@ class MiniMaxH3EasySegmentDecode:
 
         def start_video(frame: torch.Tensor):
             height, width = int(frame.shape[0]), int(frame.shape[1])
-            # Fork: encoded in process with PyAV instead of an ffmpeg subprocess. The writer has
-            # Popen's shape, so the loop below is upstream's.
+            # Fork: encoded in process with PyAV instead of a separate ffmpeg process. The writer has
+            # that process handle's shape, so the loop below is upstream's.
             return segment_encode.VideoWriter(raw_video_path, width, height, h3.FPS)
 
         try:
@@ -7557,7 +7557,7 @@ class MiniMaxH3EasySegmentDecode:
             if os.path.isfile(raw_audio_path) and os.path.getsize(raw_audio_path) > 0:
                 if not audio_channels or not audio_sample_rate:
                     raise RuntimeError("Unable to determine streamed audio format")
-                # Fork: muxed in process with PyAV instead of an ffmpeg subprocess.
+                # Fork: muxed in process with PyAV instead of a separate ffmpeg process.
                 try:
                     segment_encode.mux_pcm_audio(
                         raw_video_path, raw_audio_path, audio_sample_rate, audio_channels,

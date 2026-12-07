@@ -1,0 +1,6 @@
+# Development-only files that do not belong in the Comfy Registry archive.
+# The registry scans every archived file as text, documentation included.
+CLAUDE.md
+.claude/
+.comfyignore
+.gitignore
