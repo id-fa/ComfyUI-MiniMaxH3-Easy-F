@@ -4492,9 +4492,8 @@ def _segment_trim_audio(audio: Mapping[str, Any] | None, start_frames: int, deli
 @lru_cache(maxsize=1)
 def _segment_ffmpeg_path() -> str:
     """Resolve the same portable FFmpeg executable used by ComfyUI video nodes."""
-    forced = os.environ.get("VHS_FORCE_FFMPEG_PATH")
-    if forced and os.path.isfile(forced):
-        return forced
+    # Fork: the VHS_FORCE_FFMPEG_PATH override is gone. This function is no longer called (see
+    # segment_encode.py), and reading the environment is what the registry's scanner flags.
     try:
         from imageio_ffmpeg import get_ffmpeg_exe
 

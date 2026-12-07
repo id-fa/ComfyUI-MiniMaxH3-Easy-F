@@ -381,6 +381,10 @@ runs a second one to mux the audio. Both are replaced with PyAV (user's request,
   so the MP4 is interleaved.
 - `_segment_ffmpeg_path` and `import subprocess` are dead code left in `nodes.py` to keep the diff
   small. When merging upstream, a new `subprocess` / `_segment_ffmpeg_path` use is a new hook to make.
+- `_segment_ffmpeg_path` no longer reads `VHS_FORCE_FFMPEG_PATH`: the Comfy Registry's YARA scan
+  flagged 1.4.1-mod7 (`python_environment_manipulation`) for that one `os.environ.get(`, the only
+  environment read in the pack. The finding's line number pointed at an unrelated line, so search
+  for the `matched_data`, not the line. Do not let a merge bring the read back, and do not add one.
 
 ## LoRA on the bundle (`nodes_fork.py`)
 
