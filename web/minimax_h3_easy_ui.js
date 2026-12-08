@@ -1281,6 +1281,8 @@ function localizeNodeLabels(node) {
         if (input.name === "h3_bundle") setLocalizedSlotLabel(input, TEXT.bundle);
         // Fork: the socket-only LoRA trigger words input.
         if (input.name === "trigger_words") setLocalizedSlotLabel(input, ZH_BROWSER ? "LoRA 触发词" : "LoRA trigger words");
+        // Fork: the any-type socket that replaces the aspect ratio widget's value.
+        if (input.name === "aspect_ratio_override") setLocalizedSlotLabel(input, ZH_BROWSER ? "宽高比覆盖" : "Aspect ratio override");
         if (input.name === "h3_image_bundle") setLocalizedSlotLabel(input, ZH_BROWSER ? "H3 \u56fe\u7247\u6a21\u578b\u7ec4\u5408" : "H3 image bundle");
         if (input.name === "media") setLocalizedSlotLabel(input, isImageNode(node) ? (ZH_BROWSER ? "\u53c2\u8003\u56fe\u7247" : "Reference images") : TEXT.inputMedia);
         if (input.name === "selected_video") setLocalizedSlotLabel(input, TEXT.selectedVideoInput);

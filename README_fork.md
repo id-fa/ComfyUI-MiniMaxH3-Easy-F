@@ -716,6 +716,44 @@ H3 Image do not.
 
 ---
 
+## Aspect ratio from a connection
+
+Upstream's **Aspect ratio** is a list widget only: its value cannot be supplied
+by another node (the frontend sends the widget's value even when its socket is
+wired, and the server accepts no other type there). The main node
+(**MiniMax H3 Easy**) has an optional socket-only input, **Aspect ratio
+override**, that accepts **any type**. When it is connected, its value replaces
+the widget's; when it is not, nothing changes.
+
+| Connected value | Read as |
+|---|---|
+| `"16:9"`, `"16:9 (Widescreen)"`, `"1280x720"`, `"1080/1920"` | width : height |
+| a number, or a string holding one (`1.778`, `"0.5625"`) | width ÷ height |
+| a `(width, height)` pair, or a dict with `width` and `height` | width : height |
+| IMAGE, MASK, LATENT, VIDEO | its own width : height |
+
+The result is **snapped to the nearest of the widget's eight ratios** - the H3
+context and the nodes that read it (Aspect Ratio, second pass) only know those.
+So an image of 1000 x 700 selects `3:2`, not a 10:7 canvas. A value that cannot
+be read as a ratio stops the run with an error instead of silently falling back.
+
+- An empty string is treated as "not connected".
+- With **Resolution** set to *Custom*, width and height decide the canvas and the
+  override has no effect on it, as with the widget.
+- The widget keeps showing its own value: a connected one is only known when
+  the workflow runs.
+- The output of this pack's **Aspect Ratio** node can be connected directly.
+
+Only the main node has the input. Context Segments, Selected Video Context and
+H3 Image do not.
+
+### Scope
+
+`conditioning_extras.py` (`override_aspect_ratio`), called from
+`MiniMaxH3Easy.generate` in `nodes.py`.
+
+---
+
 ## Padding images that do not match the video's aspect ratio
 
 By default an image whose shape differs from the video is **cropped** to the

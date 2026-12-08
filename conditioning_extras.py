@@ -1,7 +1,9 @@
 """Fork additions to how the main node builds its conditioning.
 
-Fork-only, imported by nodes.py; imports nothing from it. Two features:
+Fork-only, imported by nodes.py; imports nothing from it. Three features:
 
+- an `aspect_ratio_override` socket of any type, snapped to one of the node's
+  aspect ratios (`override_aspect_ratio`);
 - LoRA trigger words, inserted into the prompt right before it is conditioned
   on (`insert_trigger_words`);
 - per-image padding: an image may be padded out to the frame instead of being
@@ -182,6 +184,92 @@ def keyframe_fits(items, role_is_last: bool, media_fits: Mapping[int, tuple[str,
     return (fits[1], fits[0]) if role_is_last else (fits[0], fits[1])
 
 
+_ASPECT_PAIR_RE = re.compile(r"\s*(\d+(?:\.\d+)?)\s*[:x×*/／：]\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+
+
+def _positive_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def _aspect_value_ratio(value: Any) -> float | None:
+    """Width / height of whatever is wired into `aspect_ratio_override`, or None."""
+    number = _positive_number(value)
+    if number is not None:
+        return number
+    if isinstance(value, str):
+        # Anchored at the start only, so a selector label such as
+        # "16:9 (Widescreen)" reads as 16:9.
+        match = _ASPECT_PAIR_RE.match(value)
+        if match:
+            width, height = float(match.group(1)), float(match.group(2))
+            return width / height if width > 0 and height > 0 else None
+        try:
+            return _positive_number(float(value.strip()))
+        except ValueError:
+            return None
+    if isinstance(value, torch.Tensor):
+        # IMAGE is [B, H, W, C], MASK is [B, H, W].
+        if value.ndim not in (3, 4):
+            return None
+        height, width = int(value.shape[1]), int(value.shape[2])
+        return width / height if width > 0 and height > 0 else None
+    if isinstance(value, Mapping):
+        samples = value.get("samples")
+        if isinstance(samples, torch.Tensor) and samples.ndim >= 3:
+            # LATENT: the last two dimensions are height and width.
+            height, width = int(samples.shape[-2]), int(samples.shape[-1])
+            return width / height if width > 0 and height > 0 else None
+        width, height = _positive_number(value.get("width")), _positive_number(value.get("height"))
+        return width / height if width and height else None
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        width, height = _positive_number(value[0]), _positive_number(value[1])
+        return width / height if width and height else None
+    get_dimensions = getattr(value, "get_dimensions", None)
+    if callable(get_dimensions):
+        # VIDEO.
+        dimensions = get_dimensions()
+        return _aspect_value_ratio(tuple(dimensions)) if isinstance(dimensions, (list, tuple)) else None
+    return None
+
+
+def override_aspect_ratio(aspect_ratio: str, value: Any, presets: Mapping[str, tuple[int, int]]) -> str:
+    """The `aspect_ratio` to use, given what is wired into `aspect_ratio_override`.
+
+    Nothing wired keeps the widget's value. Anything else is read as a width /
+    height ratio - "16:9", "16:9 (Widescreen)", "1280x720", a number, a
+    (width, height) pair, an IMAGE / MASK / LATENT / VIDEO - and snapped to the
+    nearest of `presets` (the node's own list, passed in because fork modules
+    do not import nodes.py). The result is always a preset name: the H3
+    context and the nodes that read it look the name up and know no others.
+    """
+    if value is None:
+        return aspect_ratio
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return aspect_ratio
+        if text in presets:
+            return text
+    ratio = _aspect_value_ratio(value)
+    if ratio is None:
+        shown = repr(value) if isinstance(value, (str, int, float, list, tuple)) else type(value).__name__
+        raise ValueError(
+            f"aspect_ratio_override: cannot read an aspect ratio from {shown}. "
+            "Connect a ratio such as \"16:9\", a width/height number, a (width, height) pair, "
+            "or an image, mask, latent or video."
+        )
+    nearest = min(
+        presets,
+        key=lambda name: abs(math.log(ratio / (presets[name][0] / presets[name][1]))),
+    )
+    if nearest != aspect_ratio:
+        logging.info("MiniMax H3 Easy: aspect ratio overridden to %s (input ratio %.4f)", nearest, ratio)
+    return nearest
+
+
 def is_main_node_only_input(name: str) -> bool:
     """Whether an optional input is one the fork added to the main node alone.
 
@@ -190,7 +278,7 @@ def is_main_node_only_input(name: str) -> bool:
     would show a trigger-words socket that does nothing.
     """
     name = str(name or "")
-    return name in ("trigger_words", "prompt_optimizer_force", "prompt_tab_label") or bool(
+    return name in ("trigger_words", "aspect_ratio_override", "prompt_optimizer_force", "prompt_tab_label") or bool(
         re.fullmatch(r"media_(?:fit|align)_\d+", name)
     )
 

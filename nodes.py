@@ -4969,6 +4969,8 @@ class MiniMaxH3Easy:
             "prompt_optimizer_prompt_connected": ("BOOLEAN", {"default": False, "hidden": True}),
             # Fork: socket-only LoRA trigger words, see conditioning_extras.py.
             "trigger_words": ("STRING", {"forceInput": True}),
+            # Fork: socket-only, any type; replaces `aspect_ratio` when wired.
+            "aspect_ratio_override": ("*",),
             # Fork: transport-only, from the prompt tabs. `prompt_optimizer_force`
             # is the tab strip's toggle; `prompt_tab_label` is passed straight
             # to the third output.
@@ -5062,6 +5064,8 @@ class MiniMaxH3Easy:
             raise ValueError("Connect a MiniMax H3 Easy Loader bundle")
         mode = str(mode)
         keyframe_role = KEYFRAME_LAST if str(keyframe_role) == KEYFRAME_LAST else KEYFRAME_FIRST
+        # Fork: the `aspect_ratio_override` socket, snapped to a preset.
+        aspect_ratio = conditioning_extras.override_aspect_ratio(aspect_ratio, kwargs.get("aspect_ratio_override"), ASPECT_RATIOS)
         width, height = _canvas_dimensions(resolution, aspect_ratio, width, height)
         seconds = min(MAX_SECONDS, max(MIN_SECONDS, float(seconds)))
         length = _frame_length(seconds, fps)

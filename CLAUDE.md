@@ -250,7 +250,7 @@ downscale.
   when the hook did not run; do not remove that as dead code. `scaled_size` is mirrored in the JS
   (`scaledSize`) only for the size the editor announces.
 
-## Trigger words and per-image padding (`conditioning_extras.py`, `web/minimax_h3_easy_f_fit.js`)
+## Trigger words, aspect ratio override and per-image padding (`conditioning_extras.py`, `web/minimax_h3_easy_f_fit.js`)
 
 Both hook into `MiniMaxH3Easy.generate` only - not the Selected Video Context subclass's own
 `generate`, not Context Segments, not H3 Image.
@@ -260,6 +260,12 @@ Both hook into `MiniMaxH3Easy.generate` only - not the Selected Video Context su
   optimizer that saw the words could reword or drop them, and a trigger reported back to the editor
   outlives the LoRA it belonged to. They go in before `_resolve_reference_prompt`, which is harmless
   because they are only prepended.
+- **`aspect_ratio_override` is a separate `"*"` socket, not a change to the `aspect_ratio` combo.**
+  Upstream's `graphToPrompt` patch overwrites `aspect_ratio` with the widget value (a link there is
+  dropped), a list-typed combo passes the server's link check only for `"*"` outputs, and changing its
+  type would shift the positional widget values. `override_aspect_ratio` reads any value as a ratio
+  and snaps it to a key of `ASPECT_RATIOS` (passed in): `MiniMaxH3Context.aspect_ratio` is looked up
+  by name downstream, so an arbitrary ratio must not get through. Unreadable input raises.
 - **Padding has no node widgets on purpose.** `feature` had three combo widgets; upstream now restores
   widget values by position for three node variants (`repairConfiguredWidgetValues`), and the node's
   height is managed around a flexible DOM editor. The control is a toolbar button with a popover
