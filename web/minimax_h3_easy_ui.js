@@ -43,7 +43,7 @@ import {
     applyPromptTabsToPrompt,
     beforeOptimizedPromptWrite,
     configureForkPromptTabs,
-    PROMPT_TABS_STRIP_HEIGHT,
+    promptTabsStripHeight,
     installPromptTabLabelWidget,
     isPromptTabsTransportInputName,
     isRetiredForkInputName,
@@ -7024,8 +7024,8 @@ function ensurePromptEditor(node) {
         },
         margin: 10,
         serialize: false,
-        // Fork: plus the tab strip, on the main node, which is the one that has it.
-        getMinHeight: () => 50 + (promptTabsEnabledFor(node) ? PROMPT_TABS_STRIP_HEIGHT : 0),
+        // Fork: plus the tab strip (0 on the nodes that have none).
+        getMinHeight: () => 50 + promptTabsStripHeight(node),
         afterResize: () => {
             applyNativeEditorTheme(wrap);
             node._widgetSlotsDirty = true;

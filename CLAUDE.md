@@ -321,8 +321,14 @@ node.properties["minimax_h3_prompt_tabs"] = { index, force, tabs: [{ label, fiel
 - **Main node only** (`promptTabsEnabledFor`): the other three editor nodes are laid out around a
   shorter editor with no room for the strip (tried, looked broken), and force / the label output are
   the main node's. Every export of the tabs module is a no-op for them. The strip is absolutely
-  positioned over the editor's top padding, and `getMinHeight` grows by `PROMPT_TABS_STRIP_HEIGHT`.
-  The strip holds only the tabs and scrolls rather than wraps, so that height is fixed. Source /
+  positioned over the editor's top padding. It holds only the tabs and **wraps onto as many rows as
+  they need** (user's request, 2026-12-16: a row that scrolled left the last tabs and `+` out of reach
+  in a narrow node), so its height is measured, not fixed: `applyStripHeight` (after a redraw and from
+  a `ResizeObserver`) writes it to `--h3-prompt-tabs-height` on the wrap for the editor's
+  `padding-top`, `getMinHeight` adds `promptTabsStripHeight(node)`, and a node whose editor is at its
+  minimum is grown by the missing height (never shrunk back). A measurement taken while the wrap has
+  no size is ignored: during a workflow load the strip has no width, every tab is a row, and
+  LiteGraph's `_arrangeWidgets` grows the node to whatever minimum that reports. Source /
   Optimized and force are a separate element, `.h3-prompt-fields-bar`, an opaque footer under the
   editor (user's requests, 2026-12-05: beside the tabs they took the tabs' room; floating over the
   editor's corner they covered scrolled text). It takes the 24px upstream reserves as the editor's

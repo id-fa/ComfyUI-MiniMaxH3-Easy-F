@@ -815,8 +815,11 @@ it, with a Source / Optimized toggle on the footer's left:
 [ Source | Optimized ● ] [ ⟳ ]                              ✦ ⏏ ▣ </>
 ```
 
-The tabs have the strip to themselves. When there are more than fit, it scrolls
-with the mouse wheel and keeps the open tab in view.
+The tabs have the strip to themselves. When there are more than fit in one row
+they wrap onto further rows, so every tab and **+** stay reachable however
+narrow the node is. The editor gives up the room for the extra rows; a node
+whose editor is already at its smallest grows by the missing height instead
+(and keeps it when the rows go away again - the height is yours to set).
 
 Upstream floats its tool buttons and its "optimizing" status over the bottom of
 the editor, where a long prompt scrolls underneath them. On the main node that

@@ -28,9 +28,11 @@ export const PROMPT_TAB_LABEL_WIDGET = "prompt_tab_label";
 const FIELD_SOURCE = "source";
 const FIELD_OPTIMIZED = "optimized";
 const MAX_TABS = 12;
-// Exported so the editor widget can reserve the room the strip takes.
-export const PROMPT_TABS_STRIP_HEIGHT = 24;
-const STRIP_HEIGHT = PROMPT_TABS_STRIP_HEIGHT;
+// One row of tabs. The strip wraps, so its real height is measured
+// (`trackStripHeight`) and this is only what it is before that.
+const STRIP_HEIGHT = 24;
+const TAB_HEIGHT = 17;
+const HEIGHT_VAR = "--h3-prompt-tabs-height";
 // The row upstream already reserves under the text (its `padding-bottom`).
 const FOOTER_HEIGHT = 24;
 
@@ -380,16 +382,18 @@ function ensureStyles() {
          underneath them. With the toggle there too that was hard to read, so
          the editor ends above that row and the row becomes a footer. */
       .h3-prompt-editor-wrap.has-prompt-tabs .h3-prompt-editor {
-        padding-top: ${STRIP_HEIGHT + 3}px; padding-bottom: var(--h3-native-widget-padding, 2px);
+        padding-top: calc(var(${HEIGHT_VAR}, ${STRIP_HEIGHT}px) + 3px); padding-bottom: var(--h3-native-widget-padding, 2px);
         height: calc(100% - ${FOOTER_HEIGHT}px); max-height: calc(100% - ${FOOTER_HEIGHT}px);
       }
       .h3-prompt-tabs {
         position: absolute; top: 0; left: 0; right: 0; z-index: 4; display: flex; align-items: stretch;
-        height: ${STRIP_HEIGHT}px; box-sizing: border-box; padding: 3px 4px; user-select: none;
+        min-height: ${STRIP_HEIGHT}px; box-sizing: border-box; padding: 3px 4px; user-select: none;
         background-color: var(--h3-native-widget-bg, var(--comfy-input-bg, #222));
         border-bottom: 1px solid var(--h3-native-widget-outline, rgba(255,255,255,.1));
       }
-      .h3-prompt-tabs-list { position: relative; display: flex; align-items: stretch; gap: 3px; flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+      /* Wraps onto as many rows as the tabs need: in a narrow node a row that
+         scrolled left the last tabs and "+" out of reach. */
+      .h3-prompt-tabs-list { display: flex; flex-wrap: wrap; align-items: stretch; align-content: flex-start; gap: 3px; flex: 1 1 auto; min-width: 0; }
       /* The footer under the editor. Upstream's tools (z-index 3, about 106px
          from the right edge) sit on top of it; its status is moved inside so
          it cannot overlap the toggle. */
@@ -400,7 +404,6 @@ function ensureStyles() {
         border-top: 1px solid var(--h3-native-widget-outline, rgba(255,255,255,.1));
       }
       .h3-prompt-fields-bar .h3-prompt-editor-status { position: static; flex: 0 1 auto; min-width: 0; max-width: none; }
-      .h3-prompt-tabs-list::-webkit-scrollbar { display: none; }
       .h3-prompt-tab, .h3-prompt-tab-add, .h3-prompt-field, .h3-prompt-force {
         appearance: none; display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; margin: 0; padding: 0 6px;
         border: 1px solid var(--h3-native-widget-outline, rgba(255,255,255,.12)); border-radius: 4px; outline: none;
@@ -408,7 +411,8 @@ function ensureStyles() {
         font: ${font}; letter-spacing: 0; white-space: nowrap;
         transition: opacity .12s ease, background-color .12s ease, border-color .12s ease;
       }
-      .h3-prompt-tab { max-width: 200px; padding: 0 3px 0 6px; }
+      .h3-prompt-tab, .h3-prompt-tab-add { height: ${TAB_HEIGHT}px; box-sizing: border-box; }
+      .h3-prompt-tab { max-width: min(200px, 100%); padding: 0 3px 0 6px; }
       .h3-prompt-tab:hover, .h3-prompt-field:hover, .h3-prompt-force:hover { opacity: .75; background: rgba(255,255,255,.045); }
       .h3-prompt-tab.is-active, .h3-prompt-field.is-active, .h3-prompt-force.is-active {
         opacity: .95; background: rgba(0,226,187,.07); border-color: rgba(0,226,187,.28); color: rgba(190,255,244,.96);
@@ -505,12 +509,6 @@ function buildStrip(node) {
     const list = document.createElement("div");
     list.className = "h3-prompt-tabs-list";
     list.setAttribute("role", "tablist");
-    list.addEventListener("wheel", (event) => {
-        if (list.scrollWidth <= list.clientWidth) return;
-        list.scrollLeft += event.deltaY || event.deltaX;
-        event.preventDefault();
-        event.stopPropagation();
-    }, { passive: false });
     // Source / Optimized and force are not in the strip: beside the tabs they
     // took their room, and with many tabs the ones behind could only be reached
     // by widening the node. They sit in a footer under the editor instead.
@@ -581,15 +579,6 @@ function renderStrip(node, strip) {
     });
     add.disabled = state.tabs.length >= MAX_TABS;
     list.append(add);
-    // The row scrolls when the tabs do not fit; keep the open one in sight.
-    // (`offsetLeft` is relative to the list, which is positioned.)
-    const shown = list.children[state.index];
-    if (shown && list.clientWidth > 0) {
-        if (shown.offsetLeft < list.scrollLeft) list.scrollLeft = shown.offsetLeft;
-        else if (shown.offsetLeft + shown.offsetWidth > list.scrollLeft + list.clientWidth) {
-            list.scrollLeft = shown.offsetLeft + shown.offsetWidth - list.clientWidth;
-        }
-    }
 
     const tab = state.tabs[state.index];
     const fields = strip.__h3Fields;
@@ -619,6 +608,46 @@ function renderStrip(node, strip) {
     fields.after(force);
 }
 
+/** The room the strip takes above the editor, for the editor widget's minimum height. */
+export function promptTabsStripHeight(node) {
+    if (!enabled(node)) return 0;
+    return Math.max(STRIP_HEIGHT, Number(node.__h3PromptTabsHeight) || 0);
+}
+
+/**
+ * The strip's height follows the node's width (the tabs wrap), a rename and the
+ * number of tabs. The editor's top padding and the widget's minimum height are
+ * kept in step with it.
+ */
+function applyStripHeight(node, strip) {
+    const wrap = node.__h3EditorWrap;
+    // Not laid out yet (a workflow that is still loading), or hidden. A strip
+    // measured then has no width and puts every tab on a row of its own, and
+    // LiteGraph grows the node to the minimum height that reports.
+    if (!wrap || !wrap.clientWidth || !wrap.clientHeight) return;
+    const height = strip.offsetHeight;
+    if (!height) return;
+    const previous = promptTabsStripHeight(node);
+    if (height === node.__h3PromptTabsHeight) return;
+    node.__h3PromptTabsHeight = height;
+    wrap.style.setProperty(HEIGHT_VAR, `${height}px`);
+    // A row more must not come out of an editor that is already at its
+    // smallest: the node grows by what is missing. It never shrinks back on
+    // its own - the height is the user's.
+    const missing = Math.min(height - previous, promptTabsStripHeight(node) + 50 - wrap.clientHeight);
+    // (`node.size` is a typed array in current frontends, not an Array.)
+    if (missing > 0 && node.size?.length >= 2) {
+        host.setNodeSizeExact(node, [node.size[0], node.size[1] + missing]);
+    }
+    node._widgetSlotsDirty = true;
+    node.setDirtyCanvas?.(true, true);
+}
+
+function trackStripHeight(node, strip) {
+    if (typeof ResizeObserver !== "function") return;
+    new ResizeObserver(() => applyStripHeight(node, strip)).observe(strip);
+}
+
 /**
  * Create the strip on first call and redraw it when what it shows changed.
  * Cheap to call: upstream's render path calls it on every keystroke-driven
@@ -635,6 +664,7 @@ export function syncPromptTabStrip(node) {
         wrap.append(strip.__h3Bar);
         wrap.classList.add("has-prompt-tabs");
         node.__h3PromptTabsSignature = "";
+        trackStripHeight(node, strip);
     }
     // Upstream's optimizer status has the same corner; it goes after the toggle.
     // (Upstream keeps the element by reference, so moving it is safe.)
@@ -652,6 +682,7 @@ export function syncPromptTabStrip(node) {
     if (strip.querySelector(".h3-prompt-tab-rename")) return;
     node.__h3PromptTabsSignature = signature;
     renderStrip(node, strip);
+    applyStripHeight(node, strip);
 }
 
 /**
