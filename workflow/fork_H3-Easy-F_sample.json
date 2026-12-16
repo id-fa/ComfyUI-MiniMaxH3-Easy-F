@@ -1,0 +1,1841 @@
+{
+  "id": "c1ed4ad4-d4c5-459f-af24-17961ee5cb67",
+  "revision": 0,
+  "last_node_id": 144,
+  "last_link_id": 174,
+  "nodes": [
+    {
+      "id": 13,
+      "type": "MiniMaxH3EasyOutput",
+      "pos": [
+        1071.776083153091,
+        -659.8096454973065
+      ],
+      "size": [
+        252.0533203125,
+        137.96875
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3EasyOutput",
+        "aux_id": "id-fa/ComfyUI-MiniMaxH3-Easy-F",
+        "cnr_id": "h3-easy-f",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "label": "H3 Context",
+          "name": "h3_context",
+          "type": "MINIMAX_H3_CONTEXT",
+          "link": 19
+        }
+      ],
+      "outputs": [
+        {
+          "label": "Conditioning",
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            5
+          ]
+        },
+        {
+          "label": "Latent",
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            6
+          ]
+        },
+        {
+          "label": "Video VAE",
+          "name": "video_vae",
+          "type": "VAE",
+          "links": [
+            13
+          ]
+        },
+        {
+          "label": "Audio VAE",
+          "name": "audio_vae",
+          "type": "VAE",
+          "links": [
+            14
+          ]
+        },
+        {
+          "label": "FPS",
+          "name": "fps",
+          "type": "FLOAT",
+          "links": [
+            18
+          ]
+        }
+      ],
+      "title": "MiniMax H3 Easy Output"
+    },
+    {
+      "id": 4,
+      "type": "BasicGuider",
+      "pos": [
+        1067.8476249455061,
+        -501.6645064489657
+      ],
+      "size": [
+        226.390625,
+        61.328125
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BasicGuider",
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 170
+        },
+        {
+          "name": "conditioning",
+          "type": "CONDITIONING",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "GUIDER",
+          "type": "GUIDER",
+          "links": [
+            8
+          ]
+        }
+      ],
+      "title": "基本ガイダー"
+    },
+    {
+      "id": 5,
+      "type": "BasicScheduler",
+      "pos": [
+        1061.8631252644159,
+        -390.1031165108926
+      ],
+      "size": [
+        224.984375,
+        117.953125
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BasicScheduler",
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 171
+        }
+      ],
+      "outputs": [
+        {
+          "name": "SIGMAS",
+          "type": "SIGMAS",
+          "links": [
+            10
+          ]
+        }
+      ],
+      "title": "基本スケジューラー",
+      "widgets_values": [
+        "simple",
+        8,
+        1
+      ],
+      "widgets_values_named": {
+        "scheduler": "simple",
+        "steps": 8,
+        "denoise": 1
+      }
+    },
+    {
+      "id": 6,
+      "type": "RandomNoise",
+      "pos": [
+        1324.0876680100907,
+        -649.9889604775473
+      ],
+      "size": [
+        260,
+        82
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "RandomNoise",
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "NOISE",
+          "type": "NOISE",
+          "links": [
+            7
+          ]
+        }
+      ],
+      "title": "ランダムノイズ",
+      "widgets_values": [
+        567815052237580,
+        "randomize"
+      ],
+      "widgets_values_named": {
+        "noise_seed": 567815052237580,
+        "control_after_generate": "randomize"
+      }
+    },
+    {
+      "id": 7,
+      "type": "KSamplerSelect",
+      "pos": [
+        1327.8169418473612,
+        -516.8481635625654
+      ],
+      "size": [
+        224.984375,
+        61.96875
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "KSamplerSelect",
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "SAMPLER",
+          "type": "SAMPLER",
+          "links": [
+            9
+          ]
+        }
+      ],
+      "title": "Kサンプラー選択",
+      "widgets_values": [
+        "er_sde"
+      ],
+      "widgets_values_named": {
+        "sampler_name": "er_sde"
+      }
+    },
+    {
+      "id": 8,
+      "type": "SamplerCustomAdvanced",
+      "pos": [
+        1166.3217504775107,
+        -195.62382792466542
+      ],
+      "size": [
+        306.187109375,
+        371.80582443916035
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "SamplerCustomAdvanced",
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "noise",
+          "type": "NOISE",
+          "link": 7
+        },
+        {
+          "name": "guider",
+          "type": "GUIDER",
+          "link": 8
+        },
+        {
+          "name": "sampler",
+          "type": "SAMPLER",
+          "link": 9
+        },
+        {
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "link": 10
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 6
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "type": "LATENT",
+          "links": [
+            11
+          ]
+        },
+        {
+          "name": "denoised_output",
+          "type": "LATENT",
+          "links": [
+            12
+          ]
+        }
+      ],
+      "title": "カスタムサンプラー（高度）"
+    },
+    {
+      "id": 10,
+      "type": "VAEDecodeAudio",
+      "pos": [
+        1615.7852593738862,
+        -433.88337637748145
+      ],
+      "size": [
+        224.984375,
+        60.234375
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAEDecodeAudio",
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 12
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 14
+        }
+      ],
+      "outputs": [
+        {
+          "name": "AUDIO",
+          "type": "AUDIO",
+          "links": [
+            16
+          ]
+        }
+      ],
+      "title": "VAEデコード音声"
+    },
+    {
+      "id": 9,
+      "type": "VAEDecode",
+      "pos": [
+        1615.6750646482865,
+        -330.97161248450425
+      ],
+      "size": [
+        224.984375,
+        54.921875
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAEDecode",
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 11
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 13
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            15
+          ]
+        }
+      ],
+      "title": "VAEデコード"
+    },
+    {
+      "id": 11,
+      "type": "CreateVideo",
+      "pos": [
+        1888.7855468265054,
+        -409.47942498450425
+      ],
+      "size": [
+        236,
+        174
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "showAdvanced": true,
+      "properties": {
+        "Node name for S&R": "CreateVideo",
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "fps": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 15
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "widget": {
+            "name": "fps"
+          },
+          "link": 18
+        },
+        {
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 16
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [
+            174
+          ]
+        }
+      ],
+      "title": "動画を作成",
+      "widgets_values": [
+        24,
+        8,
+        "sRGB",
+        "auto",
+        "h264"
+      ],
+      "widgets_values_named": {
+        "fps": 24,
+        "bit_depth": 8,
+        "color_space": "sRGB",
+        "chroma_subsampling": "auto",
+        "codec": "h264"
+      }
+    },
+    {
+      "id": 2,
+      "type": "MiniMaxH3Easy",
+      "pos": [
+        -156.19081371637213,
+        -440.8668709590413
+      ],
+      "size": [
+        673.7636496803977,
+        550.0614008892361
+      ],
+      "flags": {
+        "collapsed": false
+      },
+      "order": 8,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3Easy",
+        "minimax_h3_virtual_media_links": [],
+        "aux_id": "id-fa/ComfyUI-MiniMaxH3-Easy-F",
+        "cnr_id": "h3-easy-f",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "minimax_h3_prompt_view_mode": "raw",
+        "minimax_h3_prompt_active_tab": "source",
+        "minimax_h3_prompt_tabs": {
+          "index": 0,
+          "force": true,
+          "tabs": [
+            {
+              "label": "simple talk",
+              "field": "optimized",
+              "source": {
+                "version": 1,
+                "text": "A video in which the character in the image <Picture 1> talks about what they've been up to lately. It seems they've been enjoying going out for late-night meals recently. They said they had a gyoza set meal last night and were surprised by how delicious it was at a restaurant that's only in Yokohama. Voice sample <Audio 1>",
+                "parts": [
+                  {
+                    "type": "text",
+                    "text": "A video in which the character in the image "
+                  },
+                  {
+                    "type": "mention",
+                    "token": "<Picture 1>",
+                    "tag": "<Picture 1>",
+                    "label": "Image1",
+                    "fullLabel": "Image1",
+                    "filename": "",
+                    "mediaType": "image",
+                    "referenceMode": "index",
+                    "ordinal": 1,
+                    "libraryOrdinal": null,
+                    "mediaIndex": null,
+                    "sourceId": null,
+                    "sourceSlot": 0,
+                    "previewUrl": "",
+                    "unresolved": true,
+                    "pending": true
+                  },
+                  {
+                    "type": "text",
+                    "text": " talks about what they've been up to lately. It seems they've been enjoying going out for late-night meals recently. They said they had a gyoza set meal last night and were surprised by how delicious it was at a restaurant that's only in Yokohama. Voice sample "
+                  },
+                  {
+                    "type": "mention",
+                    "token": "<Audio 1>",
+                    "tag": "<Audio 1>",
+                    "label": "Audio1",
+                    "fullLabel": "Audio1",
+                    "filename": "",
+                    "mediaType": "audio",
+                    "referenceMode": "index",
+                    "ordinal": 1,
+                    "libraryOrdinal": null,
+                    "mediaIndex": null,
+                    "sourceId": null,
+                    "sourceSlot": 0,
+                    "previewUrl": "",
+                    "unresolved": true,
+                    "pending": true
+                  }
+                ]
+              },
+              "optimized": {
+                "version": 1,
+                "text": "subject_definitions:\n<Picture 1> is the first frame of [Shot 1], showing a cartoon-style character with large yellow ears, blue eyes, and a pink dress standing on a green hill under a blue sky with white clouds.\n<Audio 1> is the voice-timbre reference for <Subject 1> (S1), containing a spoken English vocal layer.\n\nsummary:\n[reference generation + audio reference] The target video shows <Subject 1> talking about their recent activities, specifically enjoying late-night meals and a delicious gyoza set meal at a restaurant in Yokohama. The character's appearance is based on <Picture 1>, and the dialogue delivery follows the voice timbre of <Audio 1>.\n\nretention_analysis:\n<Subject 1> (appears in [Shot 1]): fully_preserved - the cartoon-style character with large yellow ears, blue eyes, pink dress, simple smiling face, outstretched arms, and bare legs is retained.\n<Picture 1> ([Shot 1] first frame): fully_preserved - the character's pose, background (green hill, blue sky, white clouds), and visual style are retained.\n<Audio 1>: reference - its vocal timbre guides the dialogue delivery of <Subject 1> without copying the original signal.\n\ndetailed_description:\nThe target video uses a flat-color, bold-outline cartoon animation style with a static camera.\n[Shot 1] The scene opens on <Picture 1>, a medium shot of <Subject 1>, the cartoon-style character with large yellow ears, blue eyes, and a pink dress, standing on a green hill under a blue sky with white clouds. The character has a simple smiling face, outstretched arms, and bare legs. <Subject 1> (S1) speaks directly to the audience, using the clear, friendly voice timbre referenced from <Audio 1>, <d>[English] I've been enjoying going out for late-night meals recently. I had a gyoza set meal last night and was surprised by how delicious it was at a restaurant that's only in Yokohama.</d> The character maintains their simple smiling expression and outstretched arms throughout the dialogue.\n\noverall_soundscape:\nSoft wind blowing through the grass and ambient birds chirping in the distance.\n\nnon_diegetic_music:\nA light, cheerful acoustic guitar melody at a moderate tempo, complementing the upbeat tone of the dialogue.",
+                "parts": [
+                  {
+                    "type": "text",
+                    "text": "subject_definitions:\n"
+                  },
+                  {
+                    "type": "mention",
+                    "token": "<Picture 1>",
+                    "tag": "<Picture 1>",
+                    "label": "Image1",
+                    "fullLabel": "example1.png",
+                    "filename": "example1.png",
+                    "mediaType": "image",
+                    "referenceMode": "index",
+                    "ordinal": 1,
+                    "libraryOrdinal": 1,
+                    "mediaIndex": 1,
+                    "sourceId": 113,
+                    "sourceSlot": 0,
+                    "previewUrl": "/view?filename=example1.png&type=input",
+                    "unresolved": false,
+                    "pending": false
+                  },
+                  {
+                    "type": "text",
+                    "text": " is the first frame of [Shot 1], showing a cartoon-style character with large yellow ears, blue eyes, and a pink dress standing on a green hill under a blue sky with white clouds.\n"
+                  },
+                  {
+                    "type": "mention",
+                    "token": "<Audio 1>",
+                    "tag": "<Audio 1>",
+                    "label": "Audio1",
+                    "fullLabel": "sample.mp3",
+                    "filename": "sample.mp3",
+                    "mediaType": "audio",
+                    "referenceMode": "index",
+                    "ordinal": 1,
+                    "libraryOrdinal": 1,
+                    "mediaIndex": 2,
+                    "sourceId": 113,
+                    "sourceSlot": 0,
+                    "previewUrl": "/view?filename=sample.mp3&type=input",
+                    "unresolved": false,
+                    "pending": false
+                  },
+                  {
+                    "type": "text",
+                    "text": " is the voice-timbre reference for <Subject 1> (S1), containing a spoken English vocal layer.\n\nsummary:\n[reference generation + audio reference] The target video shows <Subject 1> talking about their recent activities, specifically enjoying late-night meals and a delicious gyoza set meal at a restaurant in Yokohama. The character's appearance is based on "
+                  },
+                  {
+                    "type": "mention",
+                    "token": "<Picture 1>",
+                    "tag": "<Picture 1>",
+                    "label": "Image1",
+                    "fullLabel": "example1.png",
+                    "filename": "example1.png",
+                    "mediaType": "image",
+                    "referenceMode": "index",
+                    "ordinal": 1,
+                    "libraryOrdinal": 1,
+                    "mediaIndex": 1,
+                    "sourceId": 113,
+                    "sourceSlot": 0,
+                    "previewUrl": "/view?filename=example1.png&type=input",
+                    "unresolved": false,
+                    "pending": false
+                  },
+                  {
+                    "type": "text",
+                    "text": ", and the dialogue delivery follows the voice timbre of "
+                  },
+                  {
+                    "type": "mention",
+                    "token": "<Audio 1>",
+                    "tag": "<Audio 1>",
+                    "label": "Audio1",
+                    "fullLabel": "sample.mp3",
+                    "filename": "sample.mp3",
+                    "mediaType": "audio",
+                    "referenceMode": "index",
+                    "ordinal": 1,
+                    "libraryOrdinal": 1,
+                    "mediaIndex": 2,
+                    "sourceId": 113,
+                    "sourceSlot": 0,
+                    "previewUrl": "/view?filename=sample.mp3&type=input",
+                    "unresolved": false,
+                    "pending": false
+                  },
+                  {
+                    "type": "text",
+                    "text": ".\n\nretention_analysis:\n<Subject 1> (appears in [Shot 1]): fully_preserved - the cartoon-style character with large yellow ears, blue eyes, pink dress, simple smiling face, outstretched arms, and bare legs is retained.\n"
+                  },
+                  {
+                    "type": "mention",
+                    "token": "<Picture 1>",
+                    "tag": "<Picture 1>",
+                    "label": "Image1",
+                    "fullLabel": "example1.png",
+                    "filename": "example1.png",
+                    "mediaType": "image",
+                    "referenceMode": "index",
+                    "ordinal": 1,
+                    "libraryOrdinal": 1,
+                    "mediaIndex": 1,
+                    "sourceId": 113,
+                    "sourceSlot": 0,
+                    "previewUrl": "/view?filename=example1.png&type=input",
+                    "unresolved": false,
+                    "pending": false
+                  },
+                  {
+                    "type": "text",
+                    "text": " ([Shot 1] first frame): fully_preserved - the character's pose, background (green hill, blue sky, white clouds), and visual style are retained.\n"
+                  },
+                  {
+                    "type": "mention",
+                    "token": "<Audio 1>",
+                    "tag": "<Audio 1>",
+                    "label": "Audio1",
+                    "fullLabel": "sample.mp3",
+                    "filename": "sample.mp3",
+                    "mediaType": "audio",
+                    "referenceMode": "index",
+                    "ordinal": 1,
+                    "libraryOrdinal": 1,
+                    "mediaIndex": 2,
+                    "sourceId": 113,
+                    "sourceSlot": 0,
+                    "previewUrl": "/view?filename=sample.mp3&type=input",
+                    "unresolved": false,
+                    "pending": false
+                  },
+                  {
+                    "type": "text",
+                    "text": ": reference - its vocal timbre guides the dialogue delivery of <Subject 1> without copying the original signal.\n\ndetailed_description:\nThe target video uses a flat-color, bold-outline cartoon animation style with a static camera.\n[Shot 1] The scene opens on "
+                  },
+                  {
+                    "type": "mention",
+                    "token": "<Picture 1>",
+                    "tag": "<Picture 1>",
+                    "label": "Image1",
+                    "fullLabel": "example1.png",
+                    "filename": "example1.png",
+                    "mediaType": "image",
+                    "referenceMode": "index",
+                    "ordinal": 1,
+                    "libraryOrdinal": 1,
+                    "mediaIndex": 1,
+                    "sourceId": 113,
+                    "sourceSlot": 0,
+                    "previewUrl": "/view?filename=example1.png&type=input",
+                    "unresolved": false,
+                    "pending": false
+                  },
+                  {
+                    "type": "text",
+                    "text": ", a medium shot of <Subject 1>, the cartoon-style character with large yellow ears, blue eyes, and a pink dress, standing on a green hill under a blue sky with white clouds. The character has a simple smiling face, outstretched arms, and bare legs. <Subject 1> (S1) speaks directly to the audience, using the clear, friendly voice timbre referenced from "
+                  },
+                  {
+                    "type": "mention",
+                    "token": "<Audio 1>",
+                    "tag": "<Audio 1>",
+                    "label": "Audio1",
+                    "fullLabel": "sample.mp3",
+                    "filename": "sample.mp3",
+                    "mediaType": "audio",
+                    "referenceMode": "index",
+                    "ordinal": 1,
+                    "libraryOrdinal": 1,
+                    "mediaIndex": 2,
+                    "sourceId": 113,
+                    "sourceSlot": 0,
+                    "previewUrl": "/view?filename=sample.mp3&type=input",
+                    "unresolved": false,
+                    "pending": false
+                  },
+                  {
+                    "type": "text",
+                    "text": ", "
+                  },
+                  {
+                    "type": "dialogue",
+                    "text": "[English] I've been enjoying going out for late-night meals recently. I had a gyoza set meal last night and was surprised by how delicious it was at a restaurant that's only in Yokohama."
+                  },
+                  {
+                    "type": "text",
+                    "text": " The character maintains their simple smiling expression and outstretched arms throughout the dialogue.\n\noverall_soundscape:\nSoft wind blowing through the grass and ambient birds chirping in the distance.\n\nnon_diegetic_music:\nA light, cheerful acoustic guitar melody at a moderate tempo, complementing the upbeat tone of the dialogue."
+                  }
+                ]
+              },
+              "optimizedMarker": {
+                "context_sha256": "d56975dfcb67222ad7f7e4d129a668e318442e4cad2581542b71c62b5290ec4f",
+                "prompt_sha256": "8278290dff7e0c1388e4726792f4d00828b7d9a8a34107607bf46c89d9e56f9d",
+                "version": 10
+              }
+            },
+            {
+              "label": "CharacterSwapLoRA",
+              "field": "optimized",
+              "source": {
+                "version": 1,
+                "text": "Please replace only the woman's face, hairstyle, hair color, and skin tone in <Video 1> with those of the character in <Picture 1>. Do not transfer any clothing, hats, or accessories from <Picture 1>; keep the original outfit, headwear, and accessories without glasses from <Video 1> completely intact. Keep the original scene, composition, other characters, and the position, pose, and movement of the target character in <Video 1> exactly as they are. Faithfully reproduce the reference character’s facial features, hairstyle, hair color, and skin tone, naturally matching the scene’s lighting and perspective. If <Picture 1> contains multiple viewpoints, assume they all depict the same character. Please create only one edited scene. Focus strictly on biological features (face, hair, skin) and ignore all worn items from <Picture 1>.",
+                "parts": [
+                ]
+              },
+              "optimized": {
+                "version": 1,
+                "text": "Please replace only the woman's face, hairstyle, hair color, and skin tone in <Video 1> with those of the character in <Picture 1>. Do not transfer any clothing, hats, or accessories from <Picture 1>; keep the original outfit, headwear, and accessories without glasses from <Video 1> completely intact. Keep the original scene, composition, other characters, and the position, pose, and movement of the target character in <Video 1> exactly as they are. Faithfully reproduce the reference character’s facial features, hairstyle, hair color, and skin tone, naturally matching the scene’s lighting and perspective. If <Picture 1> contains multiple viewpoints, assume they all depict the same character. Please create only one edited scene. Focus strictly on biological features (face, hair, skin) and ignore all worn items from <Picture 1>.",
+                "parts": [
+                ]
+              },
+              "optimizedMarker": null
+            },
+            {
+              "label": "test",
+              "field": "source",
+              "source": {
+                "version": 1,
+                "text": "",
+                "parts": []
+              },
+              "optimized": null
+            }
+          ]
+        },
+        "minimax_h3_media_fit": {
+          "39:0": {
+            "fit": "pad_blur",
+            "align": "right"
+          }
+        },
+        "minimax_h3_prompt_reference_doc": {
+          "version": 1,
+          "text": "subject_definitions:\n<Picture 1> is the first frame of [Shot 1], showing a cartoon-style character with large yellow ears, blue eyes, and a pink dress standing on a green hill under a blue sky with white clouds.\n<Audio 1> is the voice-timbre reference for <Subject 1> (S1), containing a spoken English vocal layer.\n\nsummary:\n[reference generation + audio reference] The target video shows <Subject 1> talking about their recent activities, specifically enjoying late-night meals and a delicious gyoza set meal at a restaurant in Yokohama. The character's appearance is based on <Picture 1>, and the dialogue delivery follows the voice timbre of <Audio 1>.\n\nretention_analysis:\n<Subject 1> (appears in [Shot 1]): fully_preserved - the cartoon-style character with large yellow ears, blue eyes, pink dress, simple smiling face, outstretched arms, and bare legs is retained.\n<Picture 1> ([Shot 1] first frame): fully_preserved - the character's pose, background (green hill, blue sky, white clouds), and visual style are retained.\n<Audio 1>: reference - its vocal timbre guides the dialogue delivery of <Subject 1> without copying the original signal.\n\ndetailed_description:\nThe target video uses a flat-color, bold-outline cartoon animation style with a static camera.\n[Shot 1] The scene opens on <Picture 1>, a medium shot of <Subject 1>, the cartoon-style character with large yellow ears, blue eyes, and a pink dress, standing on a green hill under a blue sky with white clouds. The character has a simple smiling face, outstretched arms, and bare legs. <Subject 1> (S1) speaks directly to the audience, using the clear, friendly voice timbre referenced from <Audio 1>, <d>[English] I've been enjoying going out for late-night meals recently. I had a gyoza set meal last night and was surprised by how delicious it was at a restaurant that's only in Yokohama.</d> The character maintains their simple smiling expression and outstretched arms throughout the dialogue.\n\noverall_soundscape:\nSoft wind blowing through the grass and ambient birds chirping in the distance.\n\nnon_diegetic_music:\nA light, cheerful acoustic guitar melody at a moderate tempo, complementing the upbeat tone of the dialogue.",
+          "parts": [
+            {
+              "type": "text",
+              "text": "subject_definitions:\n"
+            },
+            {
+              "type": "mention",
+              "token": "<Picture 1>",
+              "tag": "<Picture 1>",
+              "label": "Image1",
+              "fullLabel": "example1.png",
+              "filename": "example1.png",
+              "mediaType": "image",
+              "referenceMode": "index",
+              "ordinal": 1,
+              "libraryOrdinal": 1,
+              "mediaIndex": 1,
+              "sourceId": 113,
+              "sourceSlot": 0,
+              "previewUrl": "/view?filename=example1.png&type=input",
+              "unresolved": false,
+              "pending": false
+            },
+            {
+              "type": "text",
+              "text": " is the first frame of [Shot 1], showing a cartoon-style character with large yellow ears, blue eyes, and a pink dress standing on a green hill under a blue sky with white clouds.\n"
+            },
+            {
+              "type": "mention",
+              "token": "<Audio 1>",
+              "tag": "<Audio 1>",
+              "label": "Audio1",
+              "fullLabel": "sample.mp3",
+              "filename": "sample.mp3",
+              "mediaType": "audio",
+              "referenceMode": "index",
+              "ordinal": 1,
+              "libraryOrdinal": 1,
+              "mediaIndex": 2,
+              "sourceId": 113,
+              "sourceSlot": 0,
+              "previewUrl": "/view?filename=sample.mp3&type=input",
+              "unresolved": false,
+              "pending": false
+            },
+            {
+              "type": "text",
+              "text": " is the voice-timbre reference for <Subject 1> (S1), containing a spoken English vocal layer.\n\nsummary:\n[reference generation + audio reference] The target video shows <Subject 1> talking about their recent activities, specifically enjoying late-night meals and a delicious gyoza set meal at a restaurant in Yokohama. The character's appearance is based on "
+            },
+            {
+              "type": "mention",
+              "token": "<Picture 1>",
+              "tag": "<Picture 1>",
+              "label": "Image1",
+              "fullLabel": "example1.png",
+              "filename": "example1.png",
+              "mediaType": "image",
+              "referenceMode": "index",
+              "ordinal": 1,
+              "libraryOrdinal": 1,
+              "mediaIndex": 1,
+              "sourceId": 113,
+              "sourceSlot": 0,
+              "previewUrl": "/view?filename=example1.png&type=input",
+              "unresolved": false,
+              "pending": false
+            },
+            {
+              "type": "text",
+              "text": ", and the dialogue delivery follows the voice timbre of "
+            },
+            {
+              "type": "mention",
+              "token": "<Audio 1>",
+              "tag": "<Audio 1>",
+              "label": "Audio1",
+              "fullLabel": "sample.mp3",
+              "filename": "sample.mp3",
+              "mediaType": "audio",
+              "referenceMode": "index",
+              "ordinal": 1,
+              "libraryOrdinal": 1,
+              "mediaIndex": 2,
+              "sourceId": 113,
+              "sourceSlot": 0,
+              "previewUrl": "/view?filename=sample.mp3&type=input",
+              "unresolved": false,
+              "pending": false
+            },
+            {
+              "type": "text",
+              "text": ".\n\nretention_analysis:\n<Subject 1> (appears in [Shot 1]): fully_preserved - the cartoon-style character with large yellow ears, blue eyes, pink dress, simple smiling face, outstretched arms, and bare legs is retained.\n"
+            },
+            {
+              "type": "mention",
+              "token": "<Picture 1>",
+              "tag": "<Picture 1>",
+              "label": "Image1",
+              "fullLabel": "example1.png",
+              "filename": "example1.png",
+              "mediaType": "image",
+              "referenceMode": "index",
+              "ordinal": 1,
+              "libraryOrdinal": 1,
+              "mediaIndex": 1,
+              "sourceId": 113,
+              "sourceSlot": 0,
+              "previewUrl": "/view?filename=example1.png&type=input",
+              "unresolved": false,
+              "pending": false
+            },
+            {
+              "type": "text",
+              "text": " ([Shot 1] first frame): fully_preserved - the character's pose, background (green hill, blue sky, white clouds), and visual style are retained.\n"
+            },
+            {
+              "type": "mention",
+              "token": "<Audio 1>",
+              "tag": "<Audio 1>",
+              "label": "Audio1",
+              "fullLabel": "sample.mp3",
+              "filename": "sample.mp3",
+              "mediaType": "audio",
+              "referenceMode": "index",
+              "ordinal": 1,
+              "libraryOrdinal": 1,
+              "mediaIndex": 2,
+              "sourceId": 113,
+              "sourceSlot": 0,
+              "previewUrl": "/view?filename=sample.mp3&type=input",
+              "unresolved": false,
+              "pending": false
+            },
+            {
+              "type": "text",
+              "text": ": reference - its vocal timbre guides the dialogue delivery of <Subject 1> without copying the original signal.\n\ndetailed_description:\nThe target video uses a flat-color, bold-outline cartoon animation style with a static camera.\n[Shot 1] The scene opens on "
+            },
+            {
+              "type": "mention",
+              "token": "<Picture 1>",
+              "tag": "<Picture 1>",
+              "label": "Image1",
+              "fullLabel": "example1.png",
+              "filename": "example1.png",
+              "mediaType": "image",
+              "referenceMode": "index",
+              "ordinal": 1,
+              "libraryOrdinal": 1,
+              "mediaIndex": 1,
+              "sourceId": 113,
+              "sourceSlot": 0,
+              "previewUrl": "/view?filename=example1.png&type=input",
+              "unresolved": false,
+              "pending": false
+            },
+            {
+              "type": "text",
+              "text": ", a medium shot of <Subject 1>, the cartoon-style character with large yellow ears, blue eyes, and a pink dress, standing on a green hill under a blue sky with white clouds. The character has a simple smiling face, outstretched arms, and bare legs. <Subject 1> (S1) speaks directly to the audience, using the clear, friendly voice timbre referenced from "
+            },
+            {
+              "type": "mention",
+              "token": "<Audio 1>",
+              "tag": "<Audio 1>",
+              "label": "Audio1",
+              "fullLabel": "sample.mp3",
+              "filename": "sample.mp3",
+              "mediaType": "audio",
+              "referenceMode": "index",
+              "ordinal": 1,
+              "libraryOrdinal": 1,
+              "mediaIndex": 2,
+              "sourceId": 113,
+              "sourceSlot": 0,
+              "previewUrl": "/view?filename=sample.mp3&type=input",
+              "unresolved": false,
+              "pending": false
+            },
+            {
+              "type": "text",
+              "text": ", "
+            },
+            {
+              "type": "dialogue",
+              "text": "[English] I've been enjoying going out for late-night meals recently. I had a gyoza set meal last night and was surprised by how delicious it was at a restaurant that's only in Yokohama."
+            },
+            {
+              "type": "text",
+              "text": " The character maintains their simple smiling expression and outstretched arms throughout the dialogue.\n\noverall_soundscape:\nSoft wind blowing through the grass and ambient birds chirping in the distance.\n\nnon_diegetic_music:\nA light, cheerful acoustic guitar melody at a moderate tempo, complementing the upbeat tone of the dialogue."
+            }
+          ]
+        },
+        "minimax_h3_auto_prompt_marker": {
+          "context_sha256": "d56975dfcb67222ad7f7e4d129a668e318442e4cad2581542b71c62b5290ec4f",
+          "prompt_sha256": "8278290dff7e0c1388e4726792f4d00828b7d9a8a34107607bf46c89d9e56f9d",
+          "version": 10
+        }
+      },
+      "inputs": [
+        {
+          "label": "H3 model bundle",
+          "name": "h3_bundle",
+          "type": "MINIMAX_H3_BUNDLE",
+          "link": 142
+        },
+        {
+          "label": "Media",
+          "name": "media",
+          "shape": 7,
+          "type": "*",
+          "link": 137
+        },
+        {
+          "label": "LoRA trigger words",
+          "name": "trigger_words",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        },
+        {
+          "label": "Aspect ratio override",
+          "name": "aspect_ratio_override",
+          "shape": 7,
+          "type": "*",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "Model",
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            71
+          ]
+        },
+        {
+          "label": "H3 Context",
+          "name": "h3_context",
+          "type": "MINIMAX_H3_CONTEXT",
+          "links": [
+            19
+          ]
+        },
+        {
+          "name": "prompt_tab_label",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "title": "MiniMax H3 Easy",
+      "widgets_values": [
+        "Reference-to-video",
+        "subject_definitions:\n<Picture 1> is the first frame of [Shot 1], showing a cartoon-style character with large yellow ears, blue eyes, and a pink dress standing on a green hill under a blue sky with white clouds.\n<Audio 1> is the voice-timbre reference for <Subject 1> (S1), containing a spoken English vocal layer.\n\nsummary:\n[reference generation + audio reference] The target video shows <Subject 1> talking about their recent activities, specifically enjoying late-night meals and a delicious gyoza set meal at a restaurant in Yokohama. The character's appearance is based on <Picture 1>, and the dialogue delivery follows the voice timbre of <Audio 1>.\n\nretention_analysis:\n<Subject 1> (appears in [Shot 1]): fully_preserved - the cartoon-style character with large yellow ears, blue eyes, pink dress, simple smiling face, outstretched arms, and bare legs is retained.\n<Picture 1> ([Shot 1] first frame): fully_preserved - the character's pose, background (green hill, blue sky, white clouds), and visual style are retained.\n<Audio 1>: reference - its vocal timbre guides the dialogue delivery of <Subject 1> without copying the original signal.\n\ndetailed_description:\nThe target video uses a flat-color, bold-outline cartoon animation style with a static camera.\n[Shot 1] The scene opens on <Picture 1>, a medium shot of <Subject 1>, the cartoon-style character with large yellow ears, blue eyes, and a pink dress, standing on a green hill under a blue sky with white clouds. The character has a simple smiling face, outstretched arms, and bare legs. <Subject 1> (S1) speaks directly to the audience, using the clear, friendly voice timbre referenced from <Audio 1>, <d>[English] I've been enjoying going out for late-night meals recently. I had a gyoza set meal last night and was surprised by how delicious it was at a restaurant that's only in Yokohama.</d> The character maintains their simple smiling expression and outstretched arms throughout the dialogue.\n\noverall_soundscape:\nSoft wind blowing through the grass and ambient birds chirping in the distance.\n\nnon_diegetic_music:\nA light, cheerful acoustic guitar melody at a moderate tempo, complementing the upbeat tone of the dialogue.",
+        "360P",
+        "1:1",
+        1344,
+        768,
+        15,
+        true,
+        24,
+        "First frame priority",
+        "1K area (~1MP)",
+        "By index",
+        false,
+        "General only"
+      ],
+      "widgets_values_named": {
+        "mode": "Reference-to-video",
+        "prompt": "subject_definitions:\n<Picture 1> is the first frame of [Shot 1], showing a cartoon-style character with large yellow ears, blue eyes, and a pink dress standing on a green hill under a blue sky with white clouds.\n<Audio 1> is the voice-timbre reference for <Subject 1> (S1), containing a spoken English vocal layer.\n\nsummary:\n[reference generation + audio reference] The target video shows <Subject 1> talking about their recent activities, specifically enjoying late-night meals and a delicious gyoza set meal at a restaurant in Yokohama. The character's appearance is based on <Picture 1>, and the dialogue delivery follows the voice timbre of <Audio 1>.\n\nretention_analysis:\n<Subject 1> (appears in [Shot 1]): fully_preserved - the cartoon-style character with large yellow ears, blue eyes, pink dress, simple smiling face, outstretched arms, and bare legs is retained.\n<Picture 1> ([Shot 1] first frame): fully_preserved - the character's pose, background (green hill, blue sky, white clouds), and visual style are retained.\n<Audio 1>: reference - its vocal timbre guides the dialogue delivery of <Subject 1> without copying the original signal.\n\ndetailed_description:\nThe target video uses a flat-color, bold-outline cartoon animation style with a static camera.\n[Shot 1] The scene opens on <Picture 1>, a medium shot of <Subject 1>, the cartoon-style character with large yellow ears, blue eyes, and a pink dress, standing on a green hill under a blue sky with white clouds. The character has a simple smiling face, outstretched arms, and bare legs. <Subject 1> (S1) speaks directly to the audience, using the clear, friendly voice timbre referenced from <Audio 1>, <d>[English] I've been enjoying going out for late-night meals recently. I had a gyoza set meal last night and was surprised by how delicious it was at a restaurant that's only in Yokohama.</d> The character maintains their simple smiling expression and outstretched arms throughout the dialogue.\n\noverall_soundscape:\nSoft wind blowing through the grass and ambient birds chirping in the distance.\n\nnon_diegetic_music:\nA light, cheerful acoustic guitar melody at a moderate tempo, complementing the upbeat tone of the dialogue.",
+        "resolution": "360P",
+        "aspect_ratio": "1:1",
+        "width": 1344,
+        "height": 768,
+        "seconds": 15,
+        "advanced": true,
+        "fps": 24,
+        "keyframe_role": "First frame priority",
+        "ref_image_size": "1K area (~1MP)",
+        "reference_mention_mode": "By index",
+        "prompt_optimizer_settings": false,
+        "prompt_optimizer_scene_guide": "General only"
+      }
+    },
+    {
+      "id": 18,
+      "type": "MiniMaxH3MemoryEfficientSageAttentionPatch",
+      "pos": [
+        602.2231617510347,
+        -456.00164873189806
+      ],
+      "size": [
+        369.296484375,
+        57.96875
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3MemoryEfficientSageAttentionPatch",
+        "cnr_id": "comfyui-kjnodes",
+        "ver": "60cd6bc1870db94c6eeb05fbe455147a8e91c4e9",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 71
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            170,
+            171
+          ]
+        }
+      ],
+      "title": "MiniMax H3 Mem Eff Sage Attention Patch"
+    },
+    {
+      "id": 113,
+      "type": "MiniMaxH3EasyMediaLoader",
+      "pos": [
+        -1274.7604847341725,
+        -729.0461106921821
+      ],
+      "size": [
+        492.4089490381009,
+        516.0895655538441
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3EasyMediaLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        },
+        "media_loader_state": "{\"images\":[{\"filename\":\"example1.png\"}],\"audios\":[{\"filename\":\"sample.mp3\"}],\"videos\":[]}",
+        "cnr_id": "h3-easy-f",
+        "aux_id": "id-fa/ComfyUI-MiniMaxH3-Easy-F"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "label": "Media bundle",
+          "name": "media_bundle",
+          "type": "MINIMAX_H3_MEDIA_BUNDLE",
+          "links": [
+            135
+          ]
+        }
+      ],
+      "title": "Media1",
+      "widgets_values": [
+        "{\"images\":[{\"filename\":\"example1.png\"}],\"audios\":[{\"filename\":\"sample.mp3\"}],\"videos\":[]}"
+      ],
+      "widgets_values_named": {
+        "media_state": "{\"images\":[{\"filename\":\"example1.png\"}],\"audios\":[{\"filename\":\"sample.mp3\"}],\"videos\":[]}"
+      }
+    },
+    {
+      "id": 114,
+      "type": "MiniMaxH3EasyMediaSwitch",
+      "pos": [
+        -552.78878353696,
+        -388.81451736420723
+      ],
+      "size": [
+        296.179296875,
+        106
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3EasyMediaSwitch",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        },
+        "cnr_id": "h3-easy-f",
+        "aux_id": "id-fa/ComfyUI-MiniMaxH3-Easy-F"
+      },
+      "inputs": [
+        {
+          "label": "Media bundle 1",
+          "name": "media_bundle_1",
+          "shape": 7,
+          "type": "*",
+          "link": 135
+        },
+        {
+          "label": "Media bundle 2",
+          "name": "media_bundle_2",
+          "shape": 7,
+          "type": "*",
+          "link": 173
+        },
+        {
+          "label": "Media bundle 3",
+          "name": "media_bundle_3",
+          "shape": 7,
+          "type": "*",
+          "link": null
+        },
+        {
+          "label": "Media bundle 4",
+          "name": "media_bundle_4",
+          "shape": 7,
+          "type": "*",
+          "link": null
+        },
+        {
+          "label": "Media bundle 5",
+          "name": "media_bundle_5",
+          "shape": 7,
+          "type": "*",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "Media bundle",
+          "name": "media_bundle",
+          "type": "MINIMAX_H3_MEDIA_BUNDLE",
+          "links": [
+            137
+          ]
+        }
+      ],
+      "title": "MiniMax H3 Easy Media Switch"
+    },
+    {
+      "id": 125,
+      "type": "MiniMaxH3EasyLoader",
+      "pos": [
+        -185.7883908127877,
+        -1014.1693261645821
+      ],
+      "size": [
+        519.4253170413174,
+        295.1928400694544
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3EasyLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        },
+        "cnr_id": "h3-easy-f",
+        "aux_id": "id-fa/ComfyUI-MiniMaxH3-Easy-F",
+        "models": [
+          {
+            "name": "minimax_h3_fused_refdelta_r1024_turbo8_mystic07_int8_convrot.safetensors",
+            "url": "https://huggingface.co/MATLOWAI/minimax-h3-fused-turbo-int8-convrot/resolve/main/diffusion_models/minimax_h3_fused_refdelta_r1024_turbo8_mystic07_int8_convrot.safetensors",
+            "directory": "diffusion_models"
+          },
+          {
+            "name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+            "directory": "text_encoders"
+          },
+          {
+            "name": "minimax_h3_video_vae_int8_convrot.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/blob/main/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+            "directory": "vae"
+          },
+          {
+            "name": "minimax_h3_audio_vae_fp32.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors",
+            "directory": "vae"
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "label": "FL2VA model",
+          "name": "fl2va_model",
+          "type": "COMBO",
+          "widget": {
+            "name": "fl2va_model"
+          },
+          "link": null
+        },
+        {
+          "label": "REF2VA model",
+          "name": "ref2va_model",
+          "type": "COMBO",
+          "widget": {
+            "name": "ref2va_model"
+          },
+          "link": null
+        },
+        {
+          "label": "Text encoder",
+          "name": "text_encoder",
+          "type": "COMBO",
+          "widget": {
+            "name": "text_encoder"
+          },
+          "link": null
+        },
+        {
+          "label": "Video VAE",
+          "name": "video_vae",
+          "type": "COMBO",
+          "widget": {
+            "name": "video_vae"
+          },
+          "link": null
+        },
+        {
+          "label": "Audio VAE",
+          "name": "audio_vae",
+          "type": "COMBO",
+          "widget": {
+            "name": "audio_vae"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "h3_bundle",
+          "type": "MINIMAX_H3_BUNDLE",
+          "links": [
+            169
+          ]
+        }
+      ],
+      "title": "MiniMax H3 Easy Loader",
+      "widgets_values": [
+        "minimaxh3/minimax_h3_fused_refdelta_r1024_turbo8_mystic07_int8_convrot.safetensors",
+        "minimaxh3/minimax_h3_fused_refdelta_r1024_turbo8_mystic07_int8_convrot.safetensors",
+        "minimaxh3/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        "minimaxh3/minimax_h3_video_vae_int8_convrot.safetensors",
+        "minimaxh3/minimax_h3_audio_vae_fp32.safetensors",
+        "default"
+      ],
+      "widgets_values_named": {
+        "fl2va_model": "minimaxh3/minimax_h3_fused_refdelta_r1024_turbo8_mystic07_int8_convrot.safetensors",
+        "ref2va_model": "minimaxh3/minimax_h3_fused_refdelta_r1024_turbo8_mystic07_int8_convrot.safetensors",
+        "text_encoder": "minimaxh3/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        "video_vae": "minimaxh3/minimax_h3_video_vae_int8_convrot.safetensors",
+        "audio_vae": "minimaxh3/minimax_h3_audio_vae_fp32.safetensors",
+        "text_encoder_device": "default"
+      }
+    },
+    {
+      "id": 127,
+      "type": "MiniMaxH3EasyBundleLora",
+      "pos": [
+        -156.1908640885718,
+        -649.9889843321114
+      ],
+      "size": [
+        460.2291532509735,
+        141.96021684706986
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 4,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3EasyBundleLora",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        },
+        "models": [
+          {
+            "name": "h3_character_swap_pro4500_1000.safetensors",
+            "url": "https://huggingface.co/Kobe202455/MiniMax-H3-Character-Swap-LoRA/resolve/main/h3_character_swap_pro4500_1000.safetensors",
+            "directory": "loras"
+          }
+        ],
+        "cnr_id": "h3-easy-f",
+        "aux_id": "id-fa/ComfyUI-MiniMaxH3-Easy-F"
+      },
+      "inputs": [
+        {
+          "label": "H3 model bundle",
+          "name": "h3_bundle",
+          "type": "MINIMAX_H3_BUNDLE",
+          "link": 169
+        },
+        {
+          "label": "LoRA",
+          "name": "lora_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "lora_name"
+          },
+          "link": null
+        },
+        {
+          "label": "Strength",
+          "name": "strength",
+          "type": "FLOAT",
+          "widget": {
+            "name": "strength"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "H3 model bundle",
+          "name": "h3_bundle",
+          "type": "MINIMAX_H3_BUNDLE",
+          "links": [
+            142
+          ]
+        }
+      ],
+      "widgets_values": [
+        "minimaxh3\\h3_character_swap_pro4500_1000.safetensors",
+        1
+      ],
+      "widgets_values_named": {
+        "lora_name": "minimaxh3\\h3_character_swap_pro4500_1000.safetensors",
+        "strength": 1
+      }
+    },
+    {
+      "id": 142,
+      "type": "MiniMaxH3EasyMediaLoader",
+      "pos": [
+        -1257.7850456562974,
+        -133.81666949782277
+      ],
+      "size": [
+        492.4089490381009,
+        516.0895655538441
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 4,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3EasyMediaLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        },
+        "media_loader_state": "{\"images\":[],\"audios\":[],\"videos\":[]}",
+        "cnr_id": "h3-easy-f",
+        "aux_id": "id-fa/ComfyUI-MiniMaxH3-Easy-F"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "label": "Media bundle",
+          "name": "media_bundle",
+          "type": "MINIMAX_H3_MEDIA_BUNDLE",
+          "links": [
+            173
+          ]
+        }
+      ],
+      "title": "Media2",
+      "widgets_values": [
+        "{\"images\":[],\"audios\":[],\"videos\":[]}"
+      ],
+      "widgets_values_named": {
+        "media_state": "{\"images\":[],\"audios\":[],\"videos\":[]}"
+      }
+    },
+    {
+      "id": 143,
+      "type": "MarkdownNote",
+      "pos": [
+        -156.1908458753332,
+        157.35756940556578
+      ],
+      "size": [
+        635.3418504028317,
+        490.29871681213353
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "properties": {
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [],
+      "outputs": [],
+      "widgets_values": [
+        "# Recommended Models for Prompt Expansion (optimizer settings)\n\n## If llama-cpp-python is not installed\n\nAPI Format: Text encoder (local)\n\nText encoder: [qwen3.5_9b_int8_convrot.safetensors](https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/text_encoders/qwen3.5_9b_int8_convrot.safetensors)\n\nMax generated tokens: 1024\n\nRead connected media: ON\n\nOptimize when workflow runs: ON\n\nVideo reference frames: 4 frames\n\nUnload the model after use: ON\n\n---\n\n## If llama-cpp-python is already installed\n\nAPI Format: GGUF (local llama-cpp)\n\nGGUF model: [Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/main/Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf)\n\nVision projector (mmproj): \n[Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/main/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf)\n\nContext length: 16384\n\nGPU layers: -1\n\nMax generated tokens: 1024\n\nRead connected media: ON\n\nOptimize when workflow runs: ON\n\nVideo reference frames: 4 frames\n\nDescribe media one at a time: ON\n\nUnload the model after use: ON\n\n"
+      ],
+      "widgets_values_named": {
+        "text": "# Recommended Models for Prompt Expansion (optimizer settings)\n\n## If llama-cpp-python is not installed\n\nAPI Format: Text encoder (local)\n\nText encoder: [qwen3.5_9b_int8_convrot.safetensors](https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/text_encoders/qwen3.5_9b_int8_convrot.safetensors)\n\nMax generated tokens: 1024\n\nRead connected media: ON\n\nOptimize when workflow runs: ON\n\nVideo reference frames: 4 frames\n\nUnload the model after use: ON\n\n---\n\n## If llama-cpp-python is already installed\n\nAPI Format: GGUF (local llama-cpp)\n\nGGUF model: [Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/main/Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf)\n\nVision projector (mmproj): \n[Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/main/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf)\n\nContext length: 16384\n\nGPU layers: -1\n\nMax generated tokens: 1024\n\nRead connected media: ON\n\nOptimize when workflow runs: ON\n\nVideo reference frames: 4 frames\n\nDescribe media one at a time: ON\n\nUnload the model after use: ON\n\n"
+      },
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 144,
+      "type": "SaveVideo",
+      "pos": [
+        1644.325589301033,
+        -109.75804349318446
+      ],
+      "size": [
+        523.7458829070746,
+        497.26235823842023
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "properties": {
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        },
+        "Node name for S&R": "SaveVideo"
+      },
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 174
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "links": null
+        }
+      ],
+      "title": "ビデオを保存",
+      "widgets_values": [
+        "video/ComfyUI",
+        "auto",
+        "auto",
+        "auto"
+      ],
+      "widgets_values_named": {
+        "filename_prefix": "video/ComfyUI",
+        "format": "auto",
+        "format.codec": "auto",
+        "codec": "auto"
+      }
+    }
+  ],
+  "links": [
+    [
+      5,
+      13,
+      0,
+      4,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      6,
+      13,
+      1,
+      8,
+      4,
+      "LATENT"
+    ],
+    [
+      7,
+      6,
+      0,
+      8,
+      0,
+      "NOISE"
+    ],
+    [
+      8,
+      4,
+      0,
+      8,
+      1,
+      "GUIDER"
+    ],
+    [
+      9,
+      7,
+      0,
+      8,
+      2,
+      "SAMPLER"
+    ],
+    [
+      10,
+      5,
+      0,
+      8,
+      3,
+      "SIGMAS"
+    ],
+    [
+      11,
+      8,
+      0,
+      9,
+      0,
+      "LATENT"
+    ],
+    [
+      12,
+      8,
+      1,
+      10,
+      0,
+      "LATENT"
+    ],
+    [
+      13,
+      13,
+      2,
+      9,
+      1,
+      "VAE"
+    ],
+    [
+      14,
+      13,
+      3,
+      10,
+      1,
+      "VAE"
+    ],
+    [
+      15,
+      9,
+      0,
+      11,
+      0,
+      "IMAGE"
+    ],
+    [
+      19,
+      2,
+      1,
+      13,
+      0,
+      "MINIMAX_H3_CONTEXT"
+    ],
+    [
+      71,
+      2,
+      0,
+      18,
+      0,
+      "MODEL"
+    ],
+    [
+      135,
+      113,
+      0,
+      114,
+      0,
+      "MINIMAX_H3_MEDIA_BUNDLE"
+    ],
+    [
+      16,
+      10,
+      0,
+      11,
+      2,
+      "AUDIO"
+    ],
+    [
+      18,
+      13,
+      4,
+      11,
+      1,
+      "FLOAT"
+    ],
+    [
+      169,
+      125,
+      0,
+      127,
+      0,
+      "MINIMAX_H3_BUNDLE"
+    ],
+    [
+      170,
+      18,
+      0,
+      4,
+      0,
+      "MODEL"
+    ],
+    [
+      171,
+      18,
+      0,
+      5,
+      0,
+      "MODEL"
+    ],
+    [
+      173,
+      142,
+      0,
+      114,
+      1,
+      "MINIMAX_H3_MEDIA_BUNDLE"
+    ],
+    [
+      142,
+      127,
+      0,
+      2,
+      0,
+      "MINIMAX_H3_BUNDLE"
+    ],
+    [
+      137,
+      114,
+      0,
+      2,
+      1,
+      "MINIMAX_H3_MEDIA_BUNDLE"
+    ],
+    [
+      174,
+      11,
+      0,
+      144,
+      0,
+      "VIDEO"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 2,
+      "title": "Fast Generation",
+      "bounding": [
+        534.7859868836375,
+        -584.8228312898407,
+        504.874217351257,
+        332.0169181043701
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "Sampling",
+      "bounding": [
+        1057.859053026726,
+        -718.9799883516353,
+        526.2286570886131,
+        931.3223730468087
+      ],
+      "color": "#8AA",
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "Decode & Assemble",
+      "bounding": [
+        1602.5953083909699,
+        -507.97935702252255,
+        565.4761638171376,
+        313.7235837524412
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "frontendVersion": "1.61.21",
+    "VHS_latentpreview": false,
+    "ds": {
+      "scale": 0.23939204936916358,
+      "offset": [
+        2102.5671992516336,
+        2509.11519359134
+      ]
+    },
+    "VHS_latentpreviewrate": 0,
+    "VHS_MetadataImage": true,
+    "VHS_KeepIntermediate": true,
+    "ue_links": [],
+    "links_added_by_ue": [],
+    "comfyui_mcp": {
+      "workflow_uuid": "de3df1b9-ed1f-4c93-bdef-ec4d325a335b"
+    }
+  },
+  "version": 0.4,
+  "seed_widgets": {
+    "6": 0
+  }
+}
