@@ -255,7 +255,7 @@ Selecting this format replaces the API rows with:
 - **Context length** — `n_ctx`, default `16384`. The Prompt Guide bundle alone
   is roughly 18–45 KB, so a small context truncates it.
 - **GPU layers** — `n_gpu_layers`, default `-1` (all layers on the GPU).
-- **Max generated tokens** — default `1024`. This is the answer length for the
+- **Max generated tokens** — default `4096`. This is the answer length for the
   local model; upstream's own output budgets apply to the API formats only.
   Raise it for long Context Segments prompts.
 - **Unload the model after use** — frees it as soon as the prompt comes back

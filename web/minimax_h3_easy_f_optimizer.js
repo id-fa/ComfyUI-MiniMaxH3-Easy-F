@@ -18,7 +18,7 @@ const REMOTE_UNLOAD_FORMATS = ["openai", "responses"];
 const GGUF_MMPROJ_AUTO = "auto";
 const GGUF_MMPROJ_NONE = "none";
 const HTTP_TIMEOUT = { fallback: 1200, min: 10, max: 7200 };
-const LOCAL_LENGTH = { fallback: 1024, min: 16, max: 32768 };
+const LOCAL_LENGTH = { fallback: 4096, min: 16, max: 32768 };
 const GGUF_CONTEXT = { fallback: 16384, min: 512, max: 1048576 };
 const GGUF_GPU_LAYERS = { fallback: -1, min: -1, max: 1024 };
 
