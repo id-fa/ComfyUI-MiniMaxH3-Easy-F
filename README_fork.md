@@ -290,6 +290,15 @@ Gemma's / Harmony's channel markers. A block that never closes means the model
 ran out of tokens while thinking; that is reported as such ("raise the answer
 length") instead of as an empty prompt.
 
+**Muse Glimmer 1.5** (Meta; recognised by `muse-glimmer` / `muse-spark` in the
+file name) cannot stop reasoning at all — it has a depth, not a switch — so it
+runs at the shallowest `reasoning_effort = low`, and its thought is addressed
+rather than tagged: everything up to the last `to=user<|message|>` is removed.
+No `/no_think` is prepended and no stop string is added for it. Images go through
+`GenericMTMDChatHandler`, which renders the GGUF's own template; loading the
+projector needs llama-cpp-python 0.4.11 or later (JamePeng's build), and an older
+one fails with an error that says so.
+
 ### Limits
 
 - Reference **audio** is not shown to a GGUF model: upstream sends it to Gemini

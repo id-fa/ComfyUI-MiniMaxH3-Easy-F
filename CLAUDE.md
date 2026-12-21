@@ -117,6 +117,19 @@ switches thinking off on llama-cpp 0.4.x, `_OptimizerThinkingOverflow` and the d
 three ways `_strip_optimizer_output` used to leak, `_OPTIMIZER_GGUF_BUSY` and why unload is refused
 mid-run. Read that before changing any of it. What is specific to this branch:
 
+- **Muse Glimmer 1.5 / Muse Spark Open (`_is_muse_gguf_name`, `OPTIMIZER_GGUF_FAMILY_MUSE`)**,
+  ported from ComfyUI-LLM-Widget 0.2.15 and checked against a local `Muse-Glimmer-1.5-30B` GGUF
+  with llama-cpp-python 0.4.11 (text and image). It has no off switch, only `reasoning_effort`
+  (`low`…`xhigh`, default `xhigh`), which `OPTIMIZER_GGUF_TEMPLATE_PREFIX` already sets on the
+  text route. The thought is addressed, not tagged — the raw reply is
+  ` to=self<|message|>…<|start|>assistant to=user<|message|>prompt`, `<|eom|>` / `<|eot|>` being
+  control tokens llama-cpp renders as nothing — so `_OPTIMIZER_FINAL_RECIPIENT_RE` cuts to the
+  last `to=user<|message|>`, only in a reply that begins as a recipient block. **Do not add a
+  stop string for it** (`<|start|>` and `<|eom|>` sit between thought and prompt) and do not
+  prepend `/no_think`. Vision is `GenericMTMDChatHandler` with `chat_format=None` and
+  `extra_template_arguments={"reasoning_effort": …}`, with no LLaVA fallback on purpose; a build
+  before 0.4.11 fails on the first turn with `unknown projector type`, which
+  `_optimizer_gguf_call` rewrites into an error the user can act on.
 - **`media_parts` is upstream's flat list**, already shaped per format by `_optimizer_media_parts`
   (which gives `gguf` / `clip` the OpenAI `image_url` shape through its `else`). There are no
   per-asset items, so the describe pass labels images "Attached image N" in attachment order

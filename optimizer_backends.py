@@ -853,7 +853,26 @@ _OPTIMIZER_THOUGHT_CHANNEL_RE = re.compile(
 _OPTIMIZER_OPEN_CHANNEL_RE = re.compile(
     rf"\A\s*{_OPTIMIZER_CHANNEL_MARK}\s*(?:{_OPTIMIZER_THINK_TAGS})\b", flags=re.I
 )
-_OPTIMIZER_TRAILING_TOKEN_RE = re.compile(r"<\|(?:return|end|endoftext|im_end)\|>\s*\Z", flags=re.I)
+# Muse Glimmer 1.5 / Muse Spark Open mark neither a tag nor a channel but a
+# *recipient*: the turn is `<|start|>assistant to=self<|message|>` thought
+# `<|eom|><|start|>assistant to=user<|message|>` answer `<|eot|>`. The template's
+# generation prompt already ends in `<|start|>assistant`, and `<|eom|>` /
+# `<|eot|>` are control tokens llama-cpp renders as nothing, so what actually
+# comes back from a GGUF (measured on Muse-Glimmer-1.5-30B) is
+# ` to=self<|message|>…<|start|>assistant to=user<|message|>prompt`. A reply
+# only counts when it *begins* as a recipient block; `commentary` is the third
+# recipient and, like `self`, is not the prompt.
+_OPTIMIZER_RECIPIENT_OPEN = r"\A\s*(?:<\|start\|>\s*assistant\s*)?"
+_OPTIMIZER_RECIPIENT_MARK = r"to=[\w.-]+\s*<\|message\|>"
+_OPTIMIZER_FINAL_RECIPIENT_RE = re.compile(
+    rf"{_OPTIMIZER_RECIPIENT_OPEN}(?={_OPTIMIZER_RECIPIENT_MARK}).*to=user\s*<\|message\|>", flags=re.I | re.S
+)
+_OPTIMIZER_OPEN_RECIPIENT_RE = re.compile(
+    rf"{_OPTIMIZER_RECIPIENT_OPEN}to=(?!user\b)[\w.-]+\s*<\|message\|>", flags=re.I
+)
+_OPTIMIZER_TRAILING_TOKEN_RE = re.compile(
+    r"<\|(?:return|end|endoftext|end_of_text|eot|im_end)\|>\s*\Z", flags=re.I
+)
 
 
 def _opens_with_thinking(text: Any) -> bool:
@@ -864,7 +883,11 @@ def _opens_with_thinking(text: Any) -> bool:
     tokens, so there is no prompt anywhere in it.
     """
     value = str(text or "").strip()
-    return bool(_OPTIMIZER_OPEN_THINK_RE.match(value) or _OPTIMIZER_OPEN_CHANNEL_RE.match(value))
+    return bool(
+        _OPTIMIZER_OPEN_THINK_RE.match(value)
+        or _OPTIMIZER_OPEN_CHANNEL_RE.match(value)
+        or _OPTIMIZER_OPEN_RECIPIENT_RE.match(value)
+    )
 
 
 def _strip_optimizer_output(text: Any) -> str:
@@ -881,9 +904,10 @@ def _strip_optimizer_output(text: Any) -> str:
     value = str(text or "").strip()
     value = _OPTIMIZER_FINAL_CHANNEL_RE.sub("", value).strip()
     value = _OPTIMIZER_THOUGHT_CHANNEL_RE.sub("", value).strip()
+    value = _OPTIMIZER_FINAL_RECIPIENT_RE.sub("", value).strip()
     value = _OPTIMIZER_TRAILING_TOKEN_RE.sub("", value).strip()
     value = _OPTIMIZER_THINK_CLOSE_RE.sub("", value).strip()
-    if _OPTIMIZER_OPEN_THINK_RE.match(value) or _OPTIMIZER_OPEN_CHANNEL_RE.match(value):
+    if _opens_with_thinking(value):
         # An unterminated block means the answer was cut off mid-thought, so
         # there is no prompt in here at all.
         return ""
@@ -959,6 +983,29 @@ def _is_gemma_gguf_name(model_name: str) -> bool:
     return "gemma" in os.path.basename(str(model_name or "")).lower()
 
 
+def _is_muse_gguf_name(model_name: str) -> bool:
+    """Meta's Muse Glimmer / Muse Spark Open: always reasons, and marks the thought by recipient."""
+    lowered = os.path.basename(str(model_name or "").replace("\\", "/")).lower().replace("_", "-")
+    return bool(re.search(r"muse-(?:glimmer|spark)", lowered))
+
+
+OPTIMIZER_GGUF_FAMILY_GEMMA = "gemma"
+OPTIMIZER_GGUF_FAMILY_MUSE = "muse"
+# The one vision handler that renders the GGUF's *own* chat template instead of
+# a family template baked into the class (llama-cpp-python 0.4.x; 0.4.11 is the
+# first build that also loads the Muse Glimmer 1.5 projector).
+OPTIMIZER_GGUF_TEMPLATE_HANDLER = "GenericMTMDChatHandler"
+
+
+def _optimizer_gguf_family(model_name: str) -> str:
+    """The model family that changes how a turn is built, or "" for the default (Qwen-style)."""
+    if _is_gemma_gguf_name(model_name):
+        return OPTIMIZER_GGUF_FAMILY_GEMMA
+    if _is_muse_gguf_name(model_name):
+        return OPTIMIZER_GGUF_FAMILY_MUSE
+    return ""
+
+
 # Qwen3.5 and later pre-open `<think>` in the assistant turn unless the template
 # is told `enable_thinking=false`. The Qwen3-VL handler's template has no such
 # switch, so a 3.5 model rendered through it simply thinks - through the whole
@@ -973,6 +1020,11 @@ _OPTIMIZER_QWEN35_NAME_RE = re.compile(r"qwen3\.[5-9]|bonsai")
 
 def _optimizer_gguf_handler_candidates(model_name: str) -> tuple[str, ...]:
     lowered = os.path.basename(model_name).lower().replace("_", "-")
+    if _is_muse_gguf_name(model_name):
+        # Only the model's own template knows the recipient format; any family
+        # handler (the LLaVA fallback included) would render a prompt this
+        # model was never trained on, so there is deliberately no second choice.
+        return (OPTIMIZER_GGUF_TEMPLATE_HANDLER,)
     if "gemma" in lowered:
         return ("Gemma4ChatHandler", "Gemma3ChatHandler")
     if _OPTIMIZER_QWEN35_NAME_RE.search(lowered):
@@ -1017,12 +1069,36 @@ def _optimizer_gguf_chat_handler(model_name: str, mmproj_path: str):
     declares (`enable_thinking` on the 0.4.x handlers, `force_reasoning` on the
     older Qwen ones) is passed as False; a class that declares neither has no
     switch, and the describe pass then lives on its token headroom.
+
+    Muse Glimmer goes through `OPTIMIZER_GGUF_TEMPLATE_HANDLER`, which renders
+    the GGUF's own template and passes `extra_template_arguments` to it: that is
+    where its `reasoning_effort` rides. It has a depth, not a switch.
     """
     modules = _optimizer_gguf_handler_modules()
-    for name in (*_optimizer_gguf_handler_candidates(model_name), "Llava15ChatHandler"):
+    candidates = _optimizer_gguf_handler_candidates(model_name)
+    if OPTIMIZER_GGUF_TEMPLATE_HANDLER not in candidates:
+        candidates = (*candidates, "Llava15ChatHandler")
+    for name in candidates:
         handler = next((getattr(module, name) for module in modules if getattr(module, name, None) is not None), None)
         if handler is None:
+            if name == OPTIMIZER_GGUF_TEMPLATE_HANDLER:
+                logging.warning(
+                    "MiniMax H3 Easy: this llama-cpp-python has no %s, which images with this model need; "
+                    "update it, or serve the model over HTTP.", name,
+                )
             continue
+        if name == OPTIMIZER_GGUF_TEMPLATE_HANDLER:
+            try:
+                # `chat_format=None` is "use the template stored in the model".
+                instance = handler(
+                    chat_format=None, mmproj_path=mmproj_path, verbose=False,
+                    extra_template_arguments={"reasoning_effort": OPTIMIZER_REASONING_EFFORT},
+                )
+            except Exception as exc:
+                logging.warning("MiniMax H3 Easy: %s could not load the vision projector (%s).", name, exc)
+                continue
+            _optimizer_log("vision chat handler %s (reasoning_effort=%s)", name, OPTIMIZER_REASONING_EFFORT)
+            return instance
         try:
             params = inspect.signature(handler.__init__).parameters
         except (TypeError, ValueError):
@@ -1481,6 +1557,18 @@ def _optimizer_gguf_call(llm, request: Mapping[str, Any], **extra):
         return text_handler(llama=llm, **request, **extra)
     try:
         return llm.create_chat_completion(**request, **extra)
+    except ValueError as exc:
+        # The projector is opened on the first turn, not when the handler is
+        # built, so a file this llama.cpp cannot read fails here - with a
+        # message that names neither the cause nor a way out. Muse Glimmer 1.5
+        # on a llama-cpp-python before 0.4.11 is the standing case.
+        if "mtmd context" not in str(exc):
+            raise
+        raise ValueError(
+            "This llama-cpp-python build cannot load the vision projector selected for this GGUF "
+            "(its projector type is newer than the build). Set the vision projector to None to "
+            "optimize without images, or update llama-cpp-python."
+        ) from exc
     except TypeError:
         if "chat_template_kwargs" not in request:
             raise
@@ -1529,15 +1617,28 @@ def _optimizer_gguf_chat(
     user_text: str,
     parts: list[dict[str, Any]],
     max_tokens: int,
-    gemma: bool,
+    family: str,
     should_stop=None,
 ) -> str:
-    """One llama-cpp turn with reasoning off and cancellation wired in."""
+    """One llama-cpp turn with reasoning off and cancellation wired in.
+
+    `family` is `_optimizer_gguf_family`.
+    """
     # Qwen switches reasoning off with an inline token; Gemma has no equivalent
-    # and relies on the handler flag plus the output cleanup. The optimizer's
-    # answer is used as the prompt verbatim, so a thinking block is never wanted.
-    text = user_text if gemma else f"/no_think\n{user_text}"
-    stop = ["<|turn>", "<|channel>", "<end_of_turn>", "<start_of_turn>"] if gemma else ["<|im_end|>", "<|im_start|>"]
+    # and relies on the handler flag plus the output cleanup, and to Muse the
+    # token would be a literal line of the prompt. The optimizer's answer is
+    # used as the prompt verbatim, so a thinking block is never wanted.
+    text = user_text if family else f"/no_think\n{user_text}"
+    if family == OPTIMIZER_GGUF_FAMILY_GEMMA:
+        stop = ["<|turn>", "<|channel>", "<end_of_turn>", "<start_of_turn>"]
+    elif family == OPTIMIZER_GGUF_FAMILY_MUSE:
+        # The turn ends on `<|eot|>`, which the GGUF marks end-of-generation, so
+        # llama-cpp stops there by itself. Nothing may be added: `<|start|>` and
+        # `<|eom|>` are what separates the thought from the prompt, and a stop
+        # on either ends the run before the prompt begins.
+        stop = []
+    else:
+        stop = ["<|im_end|>", "<|im_start|>"]
     content: Any = [{"type": "text", "text": text}, *parts] if parts else text
     request = {
         "messages": [
@@ -1603,9 +1704,10 @@ def _optimizer_gguf_describe(
     if not vision:
         logging.warning("MiniMax H3 Easy: no vision projector for this GGUF; optimizing from text only.")
         return "", 0
-    gemma = _is_gemma_gguf_name(str(settings.get("gguf_model") or ""))
+    family = _optimizer_gguf_family(str(settings.get("gguf_model") or ""))
     length = min(int(settings.get("local_max_length") or PROMPT_OPTIMIZER_CLIP_MAX_LENGTH), OPTIMIZER_CLIP_DESCRIBE_LENGTH)
-    if gemma:
+    if family:
+        # (Muse always reasons too: `low` is its shallowest depth, not none.)
         # The answer length caps the *prompt*, and this pass is not the prompt:
         # what the extra buys is room for a thought that is discarded either
         # way. Without it Gemma stops mid-thought and every description comes
@@ -1619,7 +1721,7 @@ def _optimizer_gguf_describe(
         "describing %d connected media with the GGUF, one at a time (max_tokens=%d)", len(describable), length,
     )
     try:
-        lines = _optimizer_gguf_describe_each(llm, describable, gemma, length, should_stop)
+        lines = _optimizer_gguf_describe_each(llm, describable, family, length, should_stop)
     except _OptimizerCancelled:
         _optimizer_gguf_release()
         raise
@@ -1627,7 +1729,7 @@ def _optimizer_gguf_describe(
     return "\n".join(lines), len(lines)
 
 
-def _optimizer_gguf_describe_each(llm, describable, gemma: bool, length: int, should_stop) -> list[str]:
+def _optimizer_gguf_describe_each(llm, describable, family: str, length: int, should_stop) -> list[str]:
     lines: list[str] = []
     # The budget is raised for the rest of the run the first time a description
     # is lost to an unterminated thought. A vision chat handler renders its own
@@ -1662,7 +1764,7 @@ def _optimizer_gguf_describe_each(llm, describable, gemma: bool, length: int, sh
         step = time.perf_counter()
         try:
             description = _optimizer_gguf_chat(
-                llm, OPTIMIZER_CLIP_DESCRIBE_SYSTEM, request, parts, budget, gemma, should_stop,
+                llm, OPTIMIZER_CLIP_DESCRIBE_SYSTEM, request, parts, budget, family, should_stop,
             )
         except _OptimizerCancelled:
             raise
@@ -1678,7 +1780,7 @@ def _optimizer_gguf_describe_each(llm, describable, gemma: bool, length: int, sh
             )
             try:
                 description = _optimizer_gguf_chat(
-                    llm, OPTIMIZER_CLIP_DESCRIBE_SYSTEM, request, parts, budget, gemma, should_stop,
+                    llm, OPTIMIZER_CLIP_DESCRIBE_SYSTEM, request, parts, budget, family, should_stop,
                 )
             except _OptimizerCancelled:
                 raise
@@ -1727,12 +1829,12 @@ def _optimizer_gguf_json(
         images = []
     # Without images the notes describe nothing.
     attached = attached if images else []
-    gemma = _is_gemma_gguf_name(str(settings.get("gguf_model") or ""))
+    family = _optimizer_gguf_family(str(settings.get("gguf_model") or ""))
     user_text = f"=== CONNECTED MEDIA ===\n{context.strip()}\n\n=== USER PROMPT ===\n{user_prompt}" if context.strip() else user_prompt
     max_tokens = int(settings.get("local_max_length") or PROMPT_OPTIMIZER_CLIP_MAX_LENGTH)
     _optimizer_log("generating (max_tokens=%d, images=%d)...", max_tokens, len(images))
     try:
-        text = _optimizer_gguf_chat(llm, system_prompt, user_text, attached, max_tokens, gemma, should_stop)
+        text = _optimizer_gguf_chat(llm, system_prompt, user_text, attached, max_tokens, family, should_stop)
     except _OptimizerCancelled:
         # Stopping hands the VRAM back. Keeping a model resident for a
         # generation the user abandoned is the opposite of what they asked for.
