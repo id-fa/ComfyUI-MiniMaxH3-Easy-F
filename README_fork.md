@@ -134,8 +134,10 @@ All three steps use **Mel-Band Roformer** checkpoints (`.safetensors`, `.ckpt`,
 `models/diffusion_models` whose name contains `roformer` are listed as well,
 because other Mel-Band Roformer nodes keep theirs there.
 
-The four models below are always in the lists, on disk or not. **Choosing one
-that is not on disk fetches it** into `models/audio_separation` when the
+The four models below are always offered, on disk or not, **each only in the
+list of its own step**: the dereverb models are not in the denoise list, and so
+on, so one cannot be picked for the wrong step. **Choosing one that is not on
+disk fetches it** into `models/audio_separation` when the
 workflow runs (0.4 to 0.9 GB each, with the node's progress bar; Cancel stops
 it). The addresses are fixed in the code, and a file is kept only when its size
 and SHA-256 are the expected ones, so an interrupted or altered transfer leaves
@@ -153,8 +155,9 @@ Other Mel-Band Roformer checkpoints (anvuew's stereo
 `..._anvuew_sdr_19.1729.ckpt`, aufr33's `..._aggr_sdr_27.9768.ckpt`, ...) work
 when you put the file in the folder yourself.
 
-The widgets do not check what a file is for: any Mel-Band Roformer works in any
-of the three, and the label only fixes the order. The model's width, depth,
+For any other file the widgets cannot check what it is for (nothing in a
+checkpoint says what it was trained to remove), so it is listed in all three
+and the widget you pick it in only fixes the order. The model's width, depth,
 stem count and mono / stereo are read from the weights, so the `.yaml` that
 comes with a checkpoint is not needed. A file that is not a Mel-Band Roformer,
 or one trained with another STFT setup than 44.1 kHz / 2048, is refused with an

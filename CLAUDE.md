@@ -484,6 +484,11 @@ only).
   one to their storage; what is kept is decided by the size and SHA-256 in the table, checked before
   the `.part` file is renamed. Adding a model means adding its hash, taken from the host's own
   listing where it has one.
+- **A known model is offered only in its own step's list** (`KNOWN_MODEL_STEPS`,
+  `_voice_model_files(step)`; user's request, 2026-12-30), on disk or not and matched by file name
+  whatever its subfolder, and `_voice_model_path` refuses it in another step for a prompt that did
+  not come from the lists. A new entry in `KNOWN_MODELS` needs its step, or building the node's
+  inputs raises a `KeyError`. Files the pack does not know stay in all three lists.
 - Whether the Comfy Registry scan accepts the fetch is not known until a version with it is
   published; if it is flagged, look at the finding's `matched_data` before rewording anything.
 

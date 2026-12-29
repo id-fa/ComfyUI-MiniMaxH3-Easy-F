@@ -71,6 +71,28 @@ KNOWN_MODELS = {
     ),
 }
 
+# What each known model is for. The node offers a known model only in the list
+# of its own step, on disk or not, so the de-reverb model cannot be picked as
+# the de-noise one. A file that is not in this table is offered in all three:
+# nothing in a checkpoint says what it was trained to remove.
+STEPS = ("separation", "dereverb", "denoise")
+KNOWN_MODEL_STEPS = {
+    "MelBandRoformer_fp16.safetensors": "separation",
+    "dereverb_mel_band_roformer_mono_anvuew_sdr_20.4029.ckpt": "dereverb",
+    "dereverb_echo_mbr_v2_sdr_dry_13.4843.ckpt": "dereverb",
+    "denoise_mel_band_roformer_aufr33_sdr_27.9959.ckpt": "denoise",
+}
+
+
+def known_model_step(name: str):
+    """The step a known model belongs to, or None for any other file.
+
+    By file name without its folder, so a known model kept in a subfolder is
+    still recognized.
+    """
+    return KNOWN_MODEL_STEPS.get(str(name).replace("\\", "/").rsplit("/", 1)[-1])
+
+
 _FETCH_LOCK = threading.Lock()
 
 

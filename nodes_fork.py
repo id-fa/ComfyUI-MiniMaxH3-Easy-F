@@ -157,7 +157,12 @@ folder_paths.add_model_folder_path(
 )
 
 
-def _voice_model_files():
+def _voice_model_files(step):
+    """The choices for one step: every file that could be its model.
+
+    A known model is left out of the other two steps' lists, whether it is on
+    disk or still to be fetched; a file the pack does not know is in all three.
+    """
     files = []
     for category in (VOICE_MODEL_CATEGORY, VOICE_MODEL_SHARED_CATEGORY):
         if category not in folder_paths.folder_names_and_paths:
@@ -167,16 +172,29 @@ def _voice_model_files():
                 continue
             if category == VOICE_MODEL_SHARED_CATEGORY and "roformer" not in name.lower():
                 continue
+            if audio_clean.known_model_step(name) not in (None, step):
+                continue
             if name not in files:
                 files.append(name)
     # Listed whether or not they are on disk: choosing one that is not fetches it.
-    files.extend(name for name in audio_clean.KNOWN_MODELS if name not in files)
+    # Not when a copy is already listed from a subfolder, or picking the bare
+    # name would fetch a second one.
+    on_disk = {os.path.basename(name.replace("\\", "/")) for name in files}
+    files.extend(
+        name for name in audio_clean.KNOWN_MODELS
+        if audio_clean.KNOWN_MODEL_STEPS[name] == step and name not in on_disk
+    )
     return files
 
 
-def _voice_model_path(name):
+def _voice_model_path(name, step):
     if not name or name == audio_clean.NO_MODEL:
         return None
+    # The lists already keep this from being chosen; this is for a prompt that
+    # did not come from them, and says what is wrong instead of running it.
+    known_step = audio_clean.known_model_step(name)
+    if known_step not in (None, step):
+        raise ValueError(f"{name} is a {known_step} model and cannot be used as the {step} model.")
     for category in (VOICE_MODEL_CATEGORY, VOICE_MODEL_SHARED_CATEGORY):
         if category in folder_paths.folder_names_and_paths:
             path = folder_paths.get_full_path(category, name)
@@ -204,22 +222,26 @@ class MiniMaxH3EasyVoiceClean:
 
     @classmethod
     def INPUT_TYPES(cls):
-        models = [audio_clean.NO_MODEL] + _voice_model_files()
-
-        def model(tooltip):
-            return (models, {"default": audio_clean.NO_MODEL, "tooltip": tooltip})
+        def model(step, tooltip):
+            return (
+                [audio_clean.NO_MODEL] + _voice_model_files(step),
+                {"default": audio_clean.NO_MODEL, "tooltip": tooltip},
+            )
 
         return {
             "required": {
                 "audio": ("AUDIO",),
                 "separation_model": model(
+                    "separation",
                     "Step 1: keeps the voice and removes music and other sounds. "
                     "A vocals Mel-Band Roformer, e.g. MelBandRoformer_fp16.safetensors."
                 ),
                 "dereverb_model": model(
+                    "dereverb",
                     "Step 2: removes room reverb and echo. A dereverb Mel-Band Roformer."
                 ),
                 "denoise_model": model(
+                    "denoise",
                     "Step 3: removes hiss and background noise. A denoise Mel-Band Roformer."
                 ),
                 "overlap": ("INT", {
@@ -234,7 +256,8 @@ class MiniMaxH3EasyVoiceClean:
 
     def clean(self, audio, separation_model, dereverb_model, denoise_model, overlap):
         # Resolved before anything is loaded, so a missing file fails at once.
-        paths = [_voice_model_path(name) for name in (separation_model, dereverb_model, denoise_model)]
+        chosen = zip((separation_model, dereverb_model, denoise_model), audio_clean.STEPS)
+        paths = [_voice_model_path(name, step) for name, step in chosen]
         return audio_clean.clean(audio, paths, overlap)
 
 
