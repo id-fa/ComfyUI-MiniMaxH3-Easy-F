@@ -23,7 +23,7 @@ There is no build system, no test suite and no linter.
 
 - Python: a new module per area (`optimizer_guard.py`, `optimizer_backends.py`, `media_trim.py`, `segment_encode.py`,
   `text_encoder_device.py`), imported by
-  `nodes.py`. A fork module must not import `nodes.py`; what it needs from the settings it reads from
+  `nodes.py` (`audio_clean.py` is imported by `nodes_fork.py` only). A fork module must not import `nodes.py`; what it needs from the settings it reads from
   the file itself (`stored_owner_settings`, `stored_settings`).
 - JS: a new file under `web/` named `minimax_h3_easy_f_*.js`, imported by `web/minimax_h3_easy_ui.js`.
   Do not rename or split upstream's file.
@@ -441,6 +441,51 @@ LoRA inputs on the Loader: changing those would re-run the Loader and reload the
 - If upstream adds a field or a second model accessor to `MiniMaxH3Bundle`, check it here: fields are
   copied through `dataclasses.fields`, but a new accessor would return the unpatched model.
 - Labels: `web/minimax_h3_easy_f_labels.js`.
+
+## Voice Clean (`audio_clean.py`, `MiniMaxH3EasyVoiceClean` in `nodes_fork.py`)
+
+Separation, de-reverb and de-noise are one network, Mel-Band Roformer, with three checkpoints run in
+that order (user's request, 2026-12-30, chosen over UVR's MDX-Net / VR models: one architecture, torch
+only).
+
+- **The network is a rewrite of `models/bs_roformer/mel_band_roformer.py` from
+  ZFTurbo/Music-Source-Separation-Training without `einops`, `rotary-embedding-torch` and `librosa`.**
+  The parameter names are the reference's because checkpoints are loaded by name, `strict=True`. The
+  `nn.Identity` entries in the `Sequential`s stand where the reference has `Dropout`: remove one and
+  the indices in the key names shift. The checkpoints' `rotary_embed.freqs` keys are dropped
+  (`_Rotary` recomputes them).
+- **`_mel_filter_bank` is a port of librosa's and decides the layer shapes** (which STFT bins are in
+  which band). Do not swap it for `torchaudio`'s: one bin on a band edge changes a shape. The user's
+  venv cannot import librosa at all (numba against NumPy 2.5), which is also why it is not a
+  dependency.
+- **The architecture is read from the weights** (`_config_from_state_dict`): width, depth, heads,
+  stems, mask-estimator depth, and stereo by matching the band sizes. What a checkpoint does not
+  store is fixed: 44.1 kHz, STFT 2048 / hop 441, eight-second chunks. Not readable and not supported:
+  `skip_connection`, linear-attention layers (refused), another hop.
+- **`run_model` is MSST's `demix` except for where it stops**: at the first chunk that reaches the
+  end, not when a chunk starts past it. See its docstring before "fixing" it back; and `overlap` is
+  clamped to 2 because touching chunks leave a dereverb model with no context at each border.
+- Weights are float32 and the forward runs under autocast on CUDA; an fp16 file is cast up. The STFT,
+  the rotary rotation and the complex mask stay float32.
+- Checked on 2026-12-30 against four published checkpoints (Kijai fp16 vocals, Sucial dereverb-echo
+  v2, anvuew mono dereverb, aufr33 denoise): all load strictly, and Sucial's own example clip comes
+  out 24-27 dB SNR from its published result, which is the spread between overlap settings. The
+  reference code itself was not run side by side.
+- anvuew's "mono" checkpoint is a stereo network trained on mono reverb; a mono input is duplicated
+  for it like for any stereo model (`apply_model`).
+- Models: `models/audio_separation` (registered in `nodes_fork.py`), plus `diffusion_models` files
+  named `*roformer*`. The folder is not created on import.
+- **The four `KNOWN_MODELS` are fetched when chosen and missing** (user's request, 2026-12-30),
+  by `fetch_known_model`, at execution only - there is no route. This is the pack's one outbound
+  request that does not go through `optimizer_guard.http_request`, on purpose: that allowlist is the
+  owner's list of LLM servers, and here the address is a constant in the code (the Hugging Face ones
+  pinned to a commit), never a value from a workflow, a setting or a request. Keep it that way: no
+  URL widget, no "custom model URL" setting. Redirects are followed because both hosts answer with
+  one to their storage; what is kept is decided by the size and SHA-256 in the table, checked before
+  the `.part` file is renamed. Adding a model means adding its hash, taken from the host's own
+  listing where it has one.
+- Whether the Comfy Registry scan accepts the fetch is not known until a version with it is
+  published; if it is flagged, look at the finding's `matched_data` before rewording anything.
 
 ## Testing the frontend
 

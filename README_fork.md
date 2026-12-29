@@ -14,7 +14,7 @@ on purpose: the `optimizer_clip` node input (see *Prompt optimization with a
 ComfyUI text encoder*); a workflow that still has that socket loses it on load.
 
 Fork code lives in its own files (`optimizer_guard.py`, `optimizer_backends.py`,
-`conditioning_extras.py`, `media_trim.py`, `text_encoder_device.py`, `segment_encode.py`, `nodes_fork.py`, `web/minimax_h3_easy_f_*.js`) and is hooked into upstream's files through
+`conditioning_extras.py`, `media_trim.py`, `text_encoder_device.py`, `segment_encode.py`, `audio_clean.py`, `nodes_fork.py`, `web/minimax_h3_easy_f_*.js`) and is hooked into upstream's files through
 short calls marked `Fork:`, so that later upstream releases can be merged.
 
 The pack is named **H3-Easy-F** (project name `h3-easy-f`), and its nodes are in
@@ -105,6 +105,89 @@ node, and chain several for several LoRAs.
 
 `nodes_fork.py` (`MiniMaxH3EasyBundleLora`, `_LoraBundle`); its labels in
 `web/minimax_h3_easy_f_labels.js`. **Restart ComfyUI and hard refresh.**
+
+---
+
+## Voice Clean: separation, de-reverb, de-noise
+
+Upstream has nothing for cleaning up an audio reference. A new node,
+**MiniMax H3 Easy Voice Clean**, takes an `AUDIO` and returns it cleaned, in up
+to three steps that always run in this order:
+
+| Step | Widget | What it does |
+|---|---|---|
+| 1 | **Separation model** | Keeps the voice, removes music and other sounds. |
+| 2 | **Dereverb model** | Removes room reverb and echo. |
+| 3 | **Denoise model** | Removes hiss and background noise. |
+
+A step whose model is `none` is skipped, and with all three on `none` the audio
+passes through untouched. The outputs are **audio** (the cleaned voice) and
+**removed** (the input minus the cleaned voice), both with the input's sample
+rate, channel count and length. Put the node between whatever loads the audio
+and the Media Bridge or the node that uses it.
+
+### Models
+
+All three steps use **Mel-Band Roformer** checkpoints (`.safetensors`, `.ckpt`,
+`.pt`, `.pth`). Put them in `models/audio_separation` (create the folder; an
+`audio_separation` entry in `extra_model_paths.yaml` works too). Files in
+`models/diffusion_models` whose name contains `roformer` are listed as well,
+because other Mel-Band Roformer nodes keep theirs there.
+
+The four models below are always in the lists, on disk or not. **Choosing one
+that is not on disk fetches it** into `models/audio_separation` when the
+workflow runs (0.4 to 0.9 GB each, with the node's progress bar; Cancel stops
+it). The addresses are fixed in the code, and a file is kept only when its size
+and SHA-256 are the expected ones, so an interrupted or altered transfer leaves
+nothing behind. Nothing is fetched for a model you did not choose, and a file
+you put there yourself under the same name is used as it is.
+
+| Step | File | From |
+|---|---|---|
+| Separation | `MelBandRoformer_fp16.safetensors` | Hugging Face `Kijai/MelBandRoFormer_comfy` (Kim's vocals model; `MelBandRoformer.ckpt` from `KimberleyJSN/melbandroformer` is the same weights) |
+| Dereverb | `dereverb_mel_band_roformer_mono_anvuew_sdr_20.4029.ckpt` | Hugging Face `anvuew/dereverb_mel_band_roformer` |
+| Dereverb + echo | `dereverb_echo_mbr_v2_sdr_dry_13.4843.ckpt` | Hugging Face `Sucial/Dereverb-Echo_Mel_Band_Roformer` |
+| Denoise | `denoise_mel_band_roformer_aufr33_sdr_27.9959.ckpt` | Release `v.1.0.7` of `ZFTurbo/Music-Source-Separation-Training` on GitHub |
+
+Other Mel-Band Roformer checkpoints (anvuew's stereo
+`..._anvuew_sdr_19.1729.ckpt`, aufr33's `..._aggr_sdr_27.9768.ckpt`, ...) work
+when you put the file in the folder yourself.
+
+The widgets do not check what a file is for: any Mel-Band Roformer works in any
+of the three, and the label only fixes the order. The model's width, depth,
+stem count and mono / stereo are read from the weights, so the `.yaml` that
+comes with a checkpoint is not needed. A file that is not a Mel-Band Roformer,
+or one trained with another STFT setup than 44.1 kHz / 2048, is refused with an
+error instead of producing noise. Checkpoints are read with ComfyUI's safe
+loader.
+
+**A mono recording and the stereo dereverb models.** A mono input is given to a
+stereo model as the same signal on both channels. The `Sucial` v2 model left
+such a signal unchanged in testing (it seems to tell reverb by its stereo
+width), while anvuew's `mono` model did remove reverb from it. For a mono
+voice, use that one.
+
+### Settings and cost
+
+- **Overlap** (2 to 8, default 4): the audio is processed in eight-second
+  chunks that overlap and are cross-faded. Higher is smoother across chunk
+  borders and proportionally slower. A clip of eight seconds or less is one
+  chunk whatever the value.
+- One model is in VRAM at a time, about 1.8 GB at its peak for the usual
+  384-wide models (half precision on a CUDA GPU), and ComfyUI is asked to make
+  room for it first. A nine-second clip took about 0.7 s per step on an
+  RTX 3080 Ti; on the CPU a step takes tens of seconds.
+- Audio at another sample rate is resampled to 44.1 kHz for the models and
+  back afterwards.
+
+### Scope
+
+`audio_clean.py` (the network, written without `einops`, `librosa` or
+`rotary-embedding-torch`, so the pack gains no dependency; after the MIT
+licensed `lucidrains/BS-RoFormer` and
+`ZFTurbo/Music-Source-Separation-Training`), `nodes_fork.py`
+(`MiniMaxH3EasyVoiceClean`); its labels in `web/minimax_h3_easy_f_labels.js`.
+**Restart ComfyUI and hard refresh.**
 
 ---
 

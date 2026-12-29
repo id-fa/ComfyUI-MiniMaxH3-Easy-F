@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import os
 
 import comfy.sd
 import comfy.utils
 import folder_paths
 
+from . import audio_clean
 from . import nodes as easy
 
 # Duplicated in web/minimax_h3_easy_f_media.js (the input name pattern there
@@ -143,12 +145,107 @@ class MiniMaxH3EasyBundleLora:
         return (_LoraBundle.over(h3_bundle, lora_name, strength),)
 
 
+# Where MiniMaxH3EasyVoiceClean looks for its models, in this order. The first
+# is the pack's own folder (models/audio_separation); the second is where other
+# Mel-Band Roformer nodes keep theirs, and only files named like one are listed
+# from it, because that folder is full of video and image models.
+VOICE_MODEL_CATEGORY = "audio_separation"
+VOICE_MODEL_SHARED_CATEGORY = "diffusion_models"
+
+folder_paths.add_model_folder_path(
+    VOICE_MODEL_CATEGORY, os.path.join(folder_paths.models_dir, VOICE_MODEL_CATEGORY),
+)
+
+
+def _voice_model_files():
+    files = []
+    for category in (VOICE_MODEL_CATEGORY, VOICE_MODEL_SHARED_CATEGORY):
+        if category not in folder_paths.folder_names_and_paths:
+            continue
+        for name in folder_paths.get_filename_list(category):
+            if not name.lower().endswith(audio_clean.MODEL_EXTENSIONS):
+                continue
+            if category == VOICE_MODEL_SHARED_CATEGORY and "roformer" not in name.lower():
+                continue
+            if name not in files:
+                files.append(name)
+    # Listed whether or not they are on disk: choosing one that is not fetches it.
+    files.extend(name for name in audio_clean.KNOWN_MODELS if name not in files)
+    return files
+
+
+def _voice_model_path(name):
+    if not name or name == audio_clean.NO_MODEL:
+        return None
+    for category in (VOICE_MODEL_CATEGORY, VOICE_MODEL_SHARED_CATEGORY):
+        if category in folder_paths.folder_names_and_paths:
+            path = folder_paths.get_full_path(category, name)
+            if path:
+                return path
+    if name in audio_clean.KNOWN_MODELS:
+        return audio_clean.fetch_known_model(name, folder_paths.get_folder_paths(VOICE_MODEL_CATEGORY)[0])
+    raise ValueError(
+        f"Voice clean model not found: {name}. Put it in models/{VOICE_MODEL_CATEGORY}."
+    )
+
+
+class MiniMaxH3EasyVoiceClean:
+    CATEGORY = CATEGORY
+    FUNCTION = "clean"
+    RETURN_TYPES = ("AUDIO", "AUDIO")
+    RETURN_NAMES = ("audio", "removed")
+    DESCRIPTION = (
+        "Clean up a voice recording with Mel-Band Roformer models: separate the voice from music "
+        "and sound effects, then remove reverb, then remove noise. Each step runs only when a model "
+        "is chosen for it. Models go in models/audio_separation; the four listed by default are "
+        "fetched there the first time one is used (0.4 to 0.9 GB each). The second output is what "
+        "was taken out."
+    )
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        models = [audio_clean.NO_MODEL] + _voice_model_files()
+
+        def model(tooltip):
+            return (models, {"default": audio_clean.NO_MODEL, "tooltip": tooltip})
+
+        return {
+            "required": {
+                "audio": ("AUDIO",),
+                "separation_model": model(
+                    "Step 1: keeps the voice and removes music and other sounds. "
+                    "A vocals Mel-Band Roformer, e.g. MelBandRoformer_fp16.safetensors."
+                ),
+                "dereverb_model": model(
+                    "Step 2: removes room reverb and echo. A dereverb Mel-Band Roformer."
+                ),
+                "denoise_model": model(
+                    "Step 3: removes hiss and background noise. A denoise Mel-Band Roformer."
+                ),
+                "overlap": ("INT", {
+                    "default": 4, "min": 2, "max": 8,
+                    "tooltip": (
+                        "How many eight-second chunks cover each moment of a long recording. "
+                        "Higher is smoother across chunk borders and proportionally slower."
+                    ),
+                }),
+            },
+        }
+
+    def clean(self, audio, separation_model, dereverb_model, denoise_model, overlap):
+        # Resolved before anything is loaded, so a missing file fails at once.
+        paths = [_voice_model_path(name) for name in (separation_model, dereverb_model, denoise_model)]
+        return audio_clean.clean(audio, paths, overlap)
+
+
 NODE_CLASS_MAPPINGS = {
     "MiniMaxH3EasyMediaSwitch": MiniMaxH3EasyMediaSwitch,
     "MiniMaxH3EasyBundleLora": MiniMaxH3EasyBundleLora,
+    "MiniMaxH3EasyVoiceClean": MiniMaxH3EasyVoiceClean,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "MiniMaxH3EasyMediaSwitch": "MiniMax H3 Easy Media Switch",
     "MiniMaxH3EasyBundleLora": "MiniMax H3 Easy LoRA",
+    "MiniMaxH3EasyVoiceClean": "MiniMax H3 Easy Voice Clean",
 }
