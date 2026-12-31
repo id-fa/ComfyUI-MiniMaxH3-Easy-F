@@ -55,6 +55,21 @@ in `nodes.py`. **Restart ComfyUI.**
 
 ---
 
+## Latent upscaler checkpoints are read as tensors only
+
+Upstream's **3D Latent Upscale** reads a checkpoint that is not `.safetensors`
+(`.pt`, `.pth`, `.ckpt`) with a full unpickle, which runs any code the file
+carries. Only the state-dict is ever used, so this fork reads such a file with
+`weights_only=True`: tensors and plain containers load as before, and a file
+that needs anything else is refused by PyTorch with an error instead of being
+executed. `.safetensors` checkpoints are unaffected.
+
+### Scope
+
+`_load_state_dict` in `h3_latent_upscaler.py`. **Restart ComfyUI.**
+
+---
+
 ## Text encoder device
 
 Upstream's **Loader** and **Image Loader** load the text encoder wherever
