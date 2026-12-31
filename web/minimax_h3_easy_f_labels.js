@@ -17,29 +17,20 @@ export function localizeForkWidgets(node) {
     }
 }
 
-// The fork's own nodes (nodes_fork.py): widget and slot labels by node class.
-const NODE_LABELS = {
-    MiniMaxH3EasyBundleLora: {
-        h3_bundle: ZH ? "H3 模型组合" : "H3 model bundle",
-        lora_name: "LoRA",
-        strength: ZH ? "强度" : "Strength",
-    },
-    MiniMaxH3EasyVoiceClean: {
-        audio: ZH ? "音频" : "Audio",
-        separation_model: ZH ? "人声分离模型" : "Separation model",
-        dereverb_model: ZH ? "去混响模型" : "Dereverb model",
-        denoise_model: ZH ? "降噪模型" : "Denoise model",
-        overlap: ZH ? "重叠" : "Overlap",
-        removed: ZH ? "被移除的声音" : "Removed",
-    },
+// MiniMaxH3EasyBundleLora (nodes_fork.py).
+const BUNDLE_LORA_CLASS = "MiniMaxH3EasyBundleLora";
+const BUNDLE_LORA_LABELS = {
+    h3_bundle: ZH ? "H3 模型组合" : "H3 model bundle",
+    lora_name: "LoRA",
+    strength: ZH ? "强度" : "Strength",
 };
 
-function localizeForkNode(node, labels) {
+function localizeBundleLora(node) {
     for (const widget of node.widgets || []) {
-        if (labels[widget.name]) widget.label = labels[widget.name];
+        if (BUNDLE_LORA_LABELS[widget.name]) widget.label = BUNDLE_LORA_LABELS[widget.name];
     }
     for (const slot of [...(node.inputs || []), ...(node.outputs || [])]) {
-        const label = labels[String(slot.name || "").toLowerCase()];
+        const label = BUNDLE_LORA_LABELS[String(slot.name || "").toLowerCase()];
         if (!label) continue;
         slot.label = label;
         slot.localized_name = label;
@@ -47,16 +38,15 @@ function localizeForkNode(node, labels) {
 }
 
 app.registerExtension({
-    name: "MiniMaxH3EasyF.ForkNodeLabels",
+    name: "MiniMaxH3EasyF.BundleLora",
     beforeRegisterNodeDef(nodeType, nodeData) {
-        const labels = NODE_LABELS[nodeData?.name];
-        if (!labels || nodeType.prototype.__h3EasyForkLabelsInstalled) return;
-        nodeType.prototype.__h3EasyForkLabelsInstalled = true;
+        if (nodeData?.name !== BUNDLE_LORA_CLASS || nodeType.prototype.__h3EasyBundleLoraInstalled) return;
+        nodeType.prototype.__h3EasyBundleLoraInstalled = true;
         for (const hook of ["onNodeCreated", "onConfigure"]) {
             const original = nodeType.prototype[hook];
-            nodeType.prototype[hook] = function h3EasyForkLabelsHook() {
+            nodeType.prototype[hook] = function h3EasyBundleLoraHook() {
                 const result = original?.apply(this, arguments);
-                localizeForkNode(this, labels);
+                localizeBundleLora(this);
                 return result;
             };
         }
